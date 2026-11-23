@@ -291,26 +291,10 @@
       const btn = document.getElementById('authorizeBtn');
       btn.disabled = true;
       btn.innerHTML = 'Connecting securely to Google...';
-
-      setTimeout(() => {
-        document.getElementById('acc1').classList.add('active');
-        document.getElementById('pill1').classList.add('success');
-        document.getElementById('pill1').innerText = '✓ Authorized';
-
-        document.getElementById('acc2').classList.add('active');
-        document.getElementById('pill2').classList.add('success');
-        document.getElementById('pill2').innerText = '✓ Authorized';
-
-        document.getElementById('successBanner').style.display = 'block';
-
-        btn.innerHTML = '✓ All Accounts Successfully Authorized';
-        btn.style.background = '#059669';
-
-        // Notify backend server
-        fetch('/api/automation/accounts', { method: 'GET' }).catch(() => {});
-      }, 1200);
+      window.location.href = '/api/automation/google/login';
     }
   </script>
 
 </body>
 </html>
+
