@@ -1,6 +1,8 @@
+const googleAuthService = require('./googleAuthService');
+
 /**
  * Google Calendar Integration Service — Phase 3 Deliverable
- * Supports Calendar Sync across linked accounts, Conflict Detection, and Automated Travel Itinerary Scheduling
+ * Supports live Google Calendar API v3 when OAuth authorized, plus local itinerary helpers
  */
 
 class CalendarService {
@@ -12,63 +14,141 @@ class CalendarService {
     this.calendars = [
       {
         id: 'cal_primary',
-        name: 'Ahmed Zainul (Personal Schedule)',
+        name: 'Jorge Gonzalez (Primary MWKS Schedule)',
         color: '#3B82F6',
-        associatedEmail: 'ahmed.zainul@example.com'
+        associatedEmail: 'jorge@mwks.com.mx'
       },
       {
-        id: 'cal_executive',
-        name: 'Family Office & Executive Board',
+        id: 'cal_personal',
+        name: 'Jorge Gonzalez (Personal Travel)',
         color: '#10B981',
-        associatedEmail: 'ahmed.executive@familyoffice.com'
-      },
-      {
-        id: 'cal_travel',
-        name: 'Aura Travel Master Itinerary',
-        color: '#8B5CF6',
-        associatedEmail: 'travel.concierge@zainulgroup.com'
+        associatedEmail: 'jgonzalez8899@gmail.com'
       }
     ];
 
-    // High-fidelity existing calendar events for realism
-    this.events = [
-      {
-        id: 'evt_001',
-        calendarId: 'cal_executive',
-        calendarName: 'Family Office & Executive Board',
-        title: 'Global Asset Allocation & Portfolio Review',
-        start: '2026-10-06T14:00:00',
-        end: '2026-10-06T15:30:00',
-        location: 'Virtual / Video Conference',
-        attendees: ['Ahmed Zainul', 'Portfolio Managers'],
-        type: 'business',
-        isFlexible: false
-      },
-      {
-        id: 'evt_002',
-        calendarId: 'cal_executive',
-        calendarName: 'Family Office & Executive Board',
-        title: 'Board Meeting: Madrid European Hub',
-        start: '2026-10-10T11:00:00',
-        end: '2026-10-10T13:00:00',
-        location: 'Paseo de la Castellana, Madrid',
-        attendees: ['Ahmed Zainul', 'European Partners'],
-        type: 'business',
-        isFlexible: false
-      },
-      {
-        id: 'evt_003',
-        calendarId: 'cal_primary',
-        calendarName: 'Ahmed Zainul (Personal Schedule)',
-        title: 'Family Dinner & Zayd Academy Event',
-        start: '2026-10-05T18:30:00',
-        end: '2026-10-05T20:30:00',
-        location: 'Monterrey, Mexico',
-        attendees: ['Ahmed Zainul', 'Fatima Zainul', 'Zayd'],
-        type: 'personal',
-        isFlexible: true
+    this.events = [];
+  }
+
+  /**
+   * Fetch live upcoming events from Jorge's connected Google Calendar
+   */
+  async getLiveEvents({ timeMin = null, timeMax = null, maxResults = 10 } = {}) {
+    const accessToken = await googleAuthService.getAccessToken();
+    if (!accessToken) {
+      return {
+        authorized: false,
+        needsAuthorization: true,
+        authUrl: 'https://mwks-ai-assistant.onrender.com/google-auth.html',
+        message: 'Google Calendar is not authorized yet. Please complete the 1-click Google OAuth login.'
+      };
+    }
+
+    const params = new URLSearchParams({
+      singleEvents: 'true',
+      orderBy: 'startTime',
+      maxResults: String(maxResults),
+      timeMin: timeMin || new Date().toISOString()
+    });
+    if (timeMax) {
+      params.set('timeMax', timeMax);
+    }
+
+    try {
+      const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params.toString()}`, {
+        headers: { 'Authorization': `Bearer ${accessToken}` }
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        return { authorized: true, success: false, error: `Google Calendar API error ${res.status}: ${errText}` };
       }
-    ];
+
+      const data = await res.json();
+      const items = (data.items || []).map(ev => ({
+        id: ev.id,
+        summary: ev.summary || '(No title)',
+        start: ev.start?.dateTime || ev.start?.date || '',
+        end: ev.end?.dateTime || ev.end?.date || '',
+        location: ev.location || '',
+        htmlLink: ev.htmlLink || '',
+        status: ev.status || 'confirmed'
+      }));
+
+      return {
+        authorized: true,
+        success: true,
+        account: googleAuthService.getAuthorizedEmail(),
+        count: items.length,
+        events: items
+      };
+    } catch (err) {
+      return { authorized: true, success: false, error: err.message };
+    }
+  }
+
+  /**
+   * Create a real event in Jorge's connected Google Calendar
+   */
+  async createLiveEvent({ summary, startDateTime, endDateTime, description = '', location = '', timeZone = 'America/Monterrey' }) {
+    const accessToken = await googleAuthService.getAccessToken();
+    if (!accessToken) {
+      return {
+        authorized: false,
+        needsAuthorization: true,
+        authUrl: 'https://mwks-ai-assistant.onrender.com/google-auth.html',
+        message: 'Google Calendar is not authorized yet. Please complete the 1-click Google OAuth login.'
+      };
+    }
+
+    const startDate = new Date(startDateTime);
+    const endDate = endDateTime ? new Date(endDateTime) : new Date(startDate.getTime() + 60 * 60 * 1000);
+
+    const eventBody = {
+      summary,
+      location,
+      description: description || 'Scheduled by Maya Kohne (MWKS Executive Assistant)',
+      start: {
+        dateTime: isNaN(startDate.getTime()) ? startDateTime : startDate.toISOString(),
+        timeZone
+      },
+      end: {
+        dateTime: isNaN(endDate.getTime()) ? endDateTime : endDate.toISOString(),
+        timeZone
+      }
+    };
+
+    try {
+      const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(eventBody)
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        return { authorized: true, success: false, error: `Google Calendar API error ${res.status}: ${errText}` };
+      }
+
+      const created = await res.json();
+      return {
+        authorized: true,
+        success: true,
+        account: googleAuthService.getAuthorizedEmail(),
+        event: {
+          id: created.id,
+          summary: created.summary,
+          start: created.start?.dateTime || created.start?.date,
+          end: created.end?.dateTime || created.end?.date,
+          location: created.location || '',
+          htmlLink: created.htmlLink
+        }
+      };
+    } catch (err) {
+      return { authorized: true, success: false, error: err.message };
+    }
   }
 
   getCalendars() {

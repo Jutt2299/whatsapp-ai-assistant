@@ -16,7 +16,9 @@ function detectLanguage(text) {
     'para', 'desde', 'hacia', 'llegada', 'salida', 'proximo', 'próximo',
     'jueves', 'viernes', 'sabado', 'sábado', 'domingo', 'lunes', 'martes', 'miercoles', 'miércoles',
     'noches', 'dias', 'días', 'opciones', 'aerolinea', 'aerolínea', 'asiento', 'asientos',
-    'con', 'sin', 'un', 'una', 'unos', 'unas', 'mis', 'tus', 'preferencias', 'familia', 'cuatro'
+    'con', 'sin', 'un', 'una', 'unos', 'unas', 'mis', 'tus', 'mi', 'tu', 'preferencias', 'familia', 'cuatro',
+    'que', 'qué', 'tareas', 'tarea', 'tengo', 'como', 'cómo', 'esta', 'está', 'agenda', 'calendario',
+    'correo', 'correos', 'reunion', 'reunión', 'agendar', 'crea', 'crear', 'ver', 'ayudas'
   ];
 
   // Distinct English grammatical words & verbs

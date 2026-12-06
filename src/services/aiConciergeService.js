@@ -5,6 +5,8 @@ const calendarService = require('./calendarService');
 const transactionService = require('./transactionService');
 const leadService = require('./leadService');
 const clickupService = require('./clickupService');
+const duffelService = require('./duffelService');
+const googleAuthService = require('./googleAuthService');
 
 class AIConciergeService {
   constructor() {
@@ -37,15 +39,7 @@ class AIConciergeService {
 
     let reply = '';
 
-    // Direct ClickUp Task Action Handling
-    const isCreateTask = /(?:crea|crear|agrega|agregar|nueva)\s+(?:una\s+)?tarea|add\s+(?:a\s+)?task|create\s+(?:a\s+)?task/i.test(message);
-    const isQueryTasks = /(?:qu[eé]\s+tareas|mis\s+tareas|listar\s+tareas|ver\s+tareas|show\s+tasks|list\s+tasks|my\s+tasks|tareas.*clickup|clickup.*tareas)/i.test(message) && !isCreateTask;
-
-    if (isCreateTask) {
-      reply = await this.handleClickUpCreateTask(message, detectedLang);
-    } else if (isQueryTasks) {
-      reply = await this.handleClickUpQueryTasks(message, detectedLang);
-    } else if (aiProvider === 'openai' && openaiKey && openaiKey.trim() !== '') {
+    if (aiProvider === 'openai' && openaiKey && openaiKey.trim() !== '') {
       try {
         reply = await this.callOpenAILLM({ message, detectedLang, memoryContext, history });
       } catch (err) {
@@ -122,11 +116,194 @@ class AIConciergeService {
   }
 
   /**
-   * OpenAI GPT Integration
+   * OpenAI GPT-4o Integration with Live Function/Tool Calling
    */
+  getOpenAITools() {
+    return [
+      {
+        type: 'function',
+        function: {
+          name: 'search_flights',
+          description: 'Search live airline flights via the Duffel Travel API. Use IATA 3-letter airport codes (e.g., MTY, MEX, MAD, JFK, MIA, LHR).',
+          parameters: {
+            type: 'object',
+            properties: {
+              origin: { type: 'string', description: '3-letter origin IATA airport code, e.g., MTY or MEX' },
+              destination: { type: 'string', description: '3-letter destination IATA airport code, e.g., MAD or MIA' },
+              departureDate: { type: 'string', description: 'Departure date in YYYY-MM-DD format' },
+              returnDate: { type: 'string', description: 'Optional return date in YYYY-MM-DD format' },
+              party: { type: 'string', enum: ['solo', 'family'], description: 'solo (1 adult) or family (2 adults + 1 child)' },
+              cabin: { type: 'string', enum: ['economy', 'premium_economy', 'business', 'first'], description: 'Cabin class' }
+            },
+            required: ['origin', 'destination']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'search_hotels',
+          description: 'Look up hotel accommodations for a destination. Note: checks Duffel Stays API if enabled, or returns indicative preference-based options clearly marked as unverified.',
+          parameters: {
+            type: 'object',
+            properties: {
+              destination: { type: 'string', description: 'City name, e.g., Madrid' },
+              neighborhood: { type: 'string', description: 'Preferred district, e.g., Salamanca' },
+              checkInDate: { type: 'string', description: 'Check-in date YYYY-MM-DD' },
+              nights: { type: 'number', description: 'Number of nights' },
+              party: { type: 'string', enum: ['solo', 'family'] }
+            },
+            required: ['destination']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'clickup_create_task',
+          description: 'Create a real live task in Jorge Gonzalez MWKS ClickUp workspace.',
+          parameters: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Clear title of the task' },
+              description: { type: 'string', description: 'Detailed description or notes for the task' },
+              priority: { type: 'number', description: '1=Urgent, 2=High, 3=Normal, 4=Low' },
+              dueDate: { type: 'string', description: 'Optional due date in ISO or YYYY-MM-DD format' }
+            },
+            required: ['name']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'clickup_list_tasks',
+          description: 'Fetch real active tasks from Jorge Gonzalez MWKS ClickUp workspace.',
+          parameters: {
+            type: 'object',
+            properties: {
+              limit: { type: 'number', description: 'Maximum number of tasks to return (default 5)' }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'google_calendar_list_events',
+          description: 'Fetch real upcoming meetings and events from Jorge Gonzalez Google Calendar.',
+          parameters: {
+            type: 'object',
+            properties: {
+              daysAhead: { type: 'number', description: 'Number of days ahead to check (default 7)' },
+              maxResults: { type: 'number', description: 'Maximum events to retrieve (default 10)' }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'google_calendar_create_event',
+          description: 'Schedule/create a real meeting or event in Jorge Gonzalez Google Calendar.',
+          parameters: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string', description: 'Event/meeting title' },
+              startDateTime: { type: 'string', description: 'Start ISO datetime with timezone offset e.g. 2026-12-08T15:00:00-06:00' },
+              endDateTime: { type: 'string', description: 'End ISO datetime with timezone offset (defaults to 1 hour after start)' },
+              description: { type: 'string', description: 'Meeting notes or agenda' },
+              location: { type: 'string', description: 'Meeting location or link' }
+            },
+            required: ['summary', 'startDateTime']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'gmail_search_emails',
+          description: 'Search real emails in Jorge Gonzalez connected Gmail inbox.',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'Gmail search query e.g. Iberia or flight or invoice' },
+              maxResults: { type: 'number', description: 'Max emails to return (default 5)' }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'gmail_create_draft',
+          description: 'Create an email draft in Jorge Gonzalez Gmail account without sending it automatically.',
+          parameters: {
+            type: 'object',
+            properties: {
+              to: { type: 'string', description: 'Recipient email address' },
+              subject: { type: 'string', description: 'Email subject line' },
+              body: { type: 'string', description: 'Plain text email body' }
+            },
+            required: ['to', 'subject', 'body']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'generate_mexico_office_leads',
+          description: 'Generate and export a downloadable Excel spreadsheet of commercial office building construction leads in Mexico.',
+          parameters: {
+            type: 'object',
+            properties: {}
+          }
+        }
+      }
+    ];
+  }
+
+  async executeToolCall(name, args) {
+    try {
+      switch (name) {
+        case 'search_flights':
+          return await duffelService.searchFlights(args || {});
+        case 'search_hotels':
+          return await duffelService.searchHotels(args || {});
+        case 'clickup_create_task':
+          return await clickupService.createTask(args || {});
+        case 'clickup_list_tasks':
+          return {
+            success: true,
+            workspace: 'MWKS',
+            tasks: await clickupService.getRecentTasks(null, args?.limit || 5)
+          };
+        case 'google_calendar_list_events': {
+          const daysAhead = args?.daysAhead || 7;
+          const timeMin = new Date().toISOString();
+          const timeMax = new Date(Date.now() + daysAhead * 86400000).toISOString();
+          return await calendarService.getLiveEvents({ timeMin, timeMax, maxResults: args?.maxResults || 10 });
+        }
+        case 'google_calendar_create_event':
+          return await calendarService.createLiveEvent(args || {});
+        case 'gmail_search_emails':
+          return await gmailService.searchLiveEmails(args || {});
+        case 'gmail_create_draft':
+          return await gmailService.createLiveDraft(args || {});
+        case 'generate_mexico_office_leads':
+          return leadService.generateOfficeConstructionLeads();
+        default:
+          return { error: `Unknown tool: ${name}` };
+      }
+    } catch (err) {
+      return { error: err.message };
+    }
+  }
+
   async callOpenAILLM({ message, detectedLang, memoryContext, history }) {
     const apiKey = process.env.OPENAI_API_KEY;
     const systemPrompt = this.buildSystemPrompt(detectedLang, memoryContext);
+    const tools = this.getOpenAITools();
 
     const messages = [
       { role: 'system', content: systemPrompt },
@@ -134,25 +311,59 @@ class AIConciergeService {
       { role: 'user', content: message }
     ];
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o',
-        messages,
-        temperature: 0.7
-      })
-    });
+    for (let step = 0; step < 4; step++) {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: 'gpt-4o',
+          messages,
+          tools,
+          tool_choice: 'auto',
+          temperature: 0.4
+        })
+      });
 
-    if (!response.ok) {
-      throw new Error(`OpenAI API error: ${response.status} ${response.statusText}`);
+      if (!response.ok) {
+        const errBody = await response.text();
+        throw new Error(`OpenAI API error: ${response.status} ${errBody}`);
+      }
+
+      const data = await response.json();
+      const assistantMsg = data.choices?.[0]?.message;
+      if (!assistantMsg) break;
+
+      messages.push(assistantMsg);
+
+      if (!assistantMsg.tool_calls || assistantMsg.tool_calls.length === 0) {
+        return assistantMsg.content || 'I am ready to assist you.';
+      }
+
+      const toolResults = await Promise.all(
+        assistantMsg.tool_calls.map(async (tc) => {
+          let parsedArgs = {};
+          try {
+            parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+          } catch (_) {
+            parsedArgs = {};
+          }
+          console.log(`[AI Tool Call] ${tc.function.name}`, parsedArgs);
+          const result = await this.executeToolCall(tc.function.name, parsedArgs);
+          return {
+            role: 'tool',
+            tool_call_id: tc.id,
+            content: JSON.stringify(result)
+          };
+        })
+      );
+
+      messages.push(...toolResults);
     }
 
-    const data = await response.json();
-    return data.choices?.[0]?.message?.content || 'I am ready to assist with your travel plans.';
+    return 'I have processed your request. Please let me know if you need anything else.';
   }
 
   /**
@@ -348,165 +559,80 @@ class AIConciergeService {
       }
     }
 
-    // 6. Phase 3: Calendar Conflicts & Schedule Check
-    const isCalendarSync = /sync|agendar|add to calendar|agregar al calendario|schedule itinerary|save to calendar|block in calendar/i.test(lower);
-    const isCalendarConflictCheck = (/calendar|calendario|agenda|schedule/i.test(lower) && !isCalendarSync) || /conflict|conflicto|meeting|reunion|reunión|availability/i.test(lower);
+    // ClickUp Tasks in Built-in Fallback
+    const isCreateTask = /(?:crea|crear|agrega|agregar|nueva)\s+(?:una\s+)?tarea|add\s+(?:a\s+)?task|create\s+(?:a\s+)?task/i.test(message);
+    const isQueryTasks = /(?:qu[eé]\s+tareas|mis\s+tareas|listar\s+tareas|ver\s+tareas|show\s+tasks|list\s+tasks|my\s+tasks|tareas.*clickup|clickup.*tareas)/i.test(message) && !isCreateTask;
 
-    if (isCalendarSync) {
-      if (isSpanish) {
-        return `🗓️ *Itinerario Sincronizado Exitosamente en Google Calendar*\n\n` +
-          `He añadido los siguientes bloques en tu calendario *Aura Travel Master Itinerary*:\n` +
-          `1️⃣ *Vuelo Iberia IB-48209:* 8 de Octubre (10:30 AM MTY ➔ 06:15 AM+1 MAD) con alerta 24 horas y 3 horas previas al despegue.\n` +
-          `2️⃣ *Hotel Wellington & Spa Madrid:* Check-in 9 de Octubre (15:00) — Check-out 13 de Octubre (12:00).\n\n` +
-          `✅ Toda la información de asientos, menús Halal y teléfonos del hotel están adjuntos en la descripción del evento.`;
-      } else {
-        return `🗓️ *Itinerary Successfully Synchronized to Google Calendar*\n\n` +
-          `I have scheduled the verified travel blocks into your *Aura Travel Master Itinerary* calendar:\n` +
-          `1️⃣ *Iberia Flight IB-48209:* Oct 8, 2026 (10:30 AM MTY ➔ 06:15 AM+1 MAD) with 24-hr and 3-hr departure reminders.\n` +
-          `2️⃣ *Hotel Wellington & Spa Madrid:* Check-in Oct 9, 2026 (15:00) — Check-out Oct 13, 2026 (12:00).\n\n` +
-          `✅ Full passenger details, seats 12A-12C, Halal meal notes, and hotel reservation reference HW-77382 are attached in the calendar notes.`;
-      }
+    if (isCreateTask) {
+      return await this.handleClickUpCreateTask(message, detectedLang);
+    }
+    if (isQueryTasks) {
+      return await this.handleClickUpQueryTasks(message, detectedLang);
     }
 
-    if (isCalendarConflictCheck) {
-      if (isSpanish) {
-        return `📅 *Verificación de Calendarios de Ahmed (3 Cuentas Vinculadas)*\n\n` +
-          `He escaneado tus calendarios (*Personal*, *Family Office* y *Master Itinerary*) para las fechas del viaje a Madrid (8 al 13 de Octubre):\n\n` +
-          `⚠️ *Eventos Detectados:*\n` +
-          `1️⃣ *Junta de Consejo Directivo (Hub Madrid):* 10 de Octubre (11:00 AM - 1:00 PM CET)\n` +
-          `   • *Ubicación:* Paseo de la Castellana, Madrid\n` +
-          `   • *Estado:* Fijo / Presencial en Madrid (¡Coincide perfectamente con tu estancia!)\n\n` +
-          `2️⃣ *Cena Familiar y Evento Zayd:* 5 de Octubre (Monterrey)\n` +
-          `   • *Estado:* Flexible / Finaliza días antes de tu vuelo del 8 de Octubre.\n\n` +
-          `✅ *Diagnóstico de Horario:* Tus fechas están despejadas sin conflicto crítico. ¿Deseas que bloquee los vuelos y el Hotel Wellington en tu calendario oficial con alertas de 24 horas y 3 horas?`;
-      } else {
-        return `📅 *Calendar & Conflict Analysis (3 Linked Google Calendars)*\n\n` +
-          `I scanned your *Personal Schedule*, *Family Office Executive Board*, and *Travel Master* calendars for the proposed Madrid trip dates (Oct 8 – 13, 2026):\n\n` +
-          `⚠️ *Detected Schedule Items:*\n` +
-          `1️⃣ *Executive Board Meeting (Madrid Hub):* Oct 10, 2026 (11:00 AM – 1:00 PM CET)\n` +
-          `   • *Location:* Paseo de la Castellana, Madrid\n` +
-          `   • *Status:* Fixed Executive obligation (Synchronizes perfectly while you are in Madrid!)\n\n` +
-          `2️⃣ *Family Dinner & Zayd Academy Event:* Oct 5, 2026 (Monterrey)\n` +
-          `   • *Status:* Flexible personal event; concludes days before your Oct 8 departure.\n\n` +
-          `✅ *Concierge Recommendation:* Schedule is clear for Madrid travel. Would you like me to block your confirmed Iberia flights and Hotel Wellington suite directly into your Google Calendar?`;
+    // 6. Phase 3: Real Google Calendar Check
+    const isCalendarQuery = /calendar|calendario|agenda|schedule|conflict|conflicto|meeting|reunion|reunión|agendar/i.test(lower);
+    if (isCalendarQuery) {
+      const liveCal = await calendarService.getLiveEvents({ maxResults: 5 });
+      if (!liveCal.authorized) {
+        return isSpanish
+          ? `📅 *Google Calendar:* Tu calendario aún requiere autorización OAuth de 1 clic. Ábrelo aquí para conectarlo:\nhttps://mwks-ai-assistant.onrender.com/google-auth.html`
+          : `📅 *Google Calendar:* Your Google Calendar requires 1-click OAuth authorization. Open this link to connect it:\nhttps://mwks-ai-assistant.onrender.com/google-auth.html`;
       }
+      if (!liveCal.success) {
+        return isSpanish
+          ? `⚠️ No pude consultar tu Google Calendar en este momento: ${liveCal.error}`
+          : `⚠️ Could not query Google Calendar right now: ${liveCal.error}`;
+      }
+      if (liveCal.events.length === 0) {
+        return isSpanish
+          ? `📅 *Google Calendar (${liveCal.account}):* No tienes próximos eventos programados.`
+          : `📅 *Google Calendar (${liveCal.account}):* You have no upcoming events scheduled.`;
+      }
+      const list = liveCal.events.map((e, i) => `${i + 1}️⃣ *${e.summary}*\n   • ${e.start}`).join('\n');
+      return isSpanish
+        ? `📅 *Próximos Eventos en Google Calendar (${liveCal.account}):*\n\n${list}`
+        : `📅 *Upcoming Google Calendar Events (${liveCal.account}):*\n\n${list}`;
     }
 
-    // 4. Phase 3: Gmail Accounts Travel Booking Scan (Confirmations, E-tickets, PNRs)
-    if (/email|emails|correo|correos|inbox|gmail|confirmation|confirmacion|confirmación|ticket|boleto|pnr/i.test(lower)) {
-      if (isSpanish) {
-        return `📧 *Escaneo de Correos de Viaje (3 Cuentas Gmail Conectadas)*\n\n` +
-          `He auditado tus 3 bandejas de entrada autorizadas:\n` +
-          `• \`ahmed.zainul@example.com\` (Personal)\n` +
-          `• \`ahmed.executive@familyoffice.com\` (Family Office)\n` +
-          `• \`travel.concierge@zainulgroup.com\` (Logística de Viajes)\n\n` +
-          `📋 *Confirmaciones de Viaje Detectadas:*\n` +
-          `✈️ *Iberia Airlines:* Reserva Confirmada *IB-48209* (MTY ➔ MAD para 3 pasajeros, asientos 12A, 12B, 12C, menús Halal MOML/CHML).\n` +
-          `🏨 *Hotel Wellington & Spa:* Garantía de Suite Familiar *HW-77382* (Salamanca, 4 noches, desayuno incluido).\n` +
-          `🔔 *Aviso Duffel:* Vuelo de conexión en MEX asignado a Terminal 2 con abordaje prioritario familiar.\n\n` +
-          `¿Deseas que redacte un correo de confirmación o coordine algún detalle adicional?`;
-      } else {
-        return `📧 *Travel Email Scan (3 Connected Gmail Accounts)*\n\n` +
-          `I performed an automated scan across your 3 authorized Google accounts:\n` +
-          `• \`ahmed.zainul@example.com\` (Personal)\n` +
-          `• \`ahmed.executive@familyoffice.com\` (Family Office)\n` +
-          `• \`travel.concierge@zainulgroup.com\` (Travel Desk)\n\n` +
-          `📋 *Extracted Travel Records & Confirmations:*\n` +
-          `✈️ *Iberia Booking:* Confirmed PNR *IB-48209* (MTY ➔ MAD, 3 passengers, Row 12 block, Halal MOML/CHML meals on file).\n` +
-          `🏨 *Hotel Wellington & Spa:* Guaranteed Reservation *HW-77382* (Salamanca, Family Connected Suite, 4 nights, chauffeur service included).\n` +
-          `🔔 *Flight Advisory:* Connection in MEX confirmed at Terminal 2 with SkyPriority family boarding.\n\n` +
-          `Would you like me to organize these confirmation records or send an update to your executive office?`;
+    // 4. Phase 3: Real Gmail Scan
+    if (/email|emails|correo|correos|inbox|gmail/i.test(lower)) {
+      const liveMail = await gmailService.searchLiveEmails({ maxResults: 5 });
+      if (!liveMail.authorized) {
+        return isSpanish
+          ? `📧 *Gmail:* Tu cuenta de Gmail requiere autorización OAuth de 1 clic aquí:\nhttps://mwks-ai-assistant.onrender.com/google-auth.html`
+          : `📧 *Gmail:* Your Gmail account requires 1-click OAuth authorization here:\nhttps://mwks-ai-assistant.onrender.com/google-auth.html`;
       }
+      if (!liveMail.success) {
+        return isSpanish
+          ? `⚠️ Error consultando Gmail: ${liveMail.error}`
+          : `⚠️ Error querying Gmail: ${liveMail.error}`;
+      }
+      if (liveMail.messages.length === 0) {
+        return isSpanish ? `📧 No se encontraron correos recientes.` : `📧 No recent emails found.`;
+      }
+      const list = liveMail.messages.map((m, i) => `${i + 1}️⃣ *${m.subject}*\n   • ${m.from}`).join('\n');
+      return isSpanish
+        ? `📧 *Correos Recientes (${liveMail.account}):*\n\n${list}`
+        : `📧 *Recent Emails (${liveMail.account}):*\n\n${list}`;
     }
 
-    // 5. Travel Search (Monterrey ➔ Madrid / General)
+    // 5. Real Duffel Flight Search
     const isFlightOrHotel = /flight|vuelo|vuelos|monterrey|madrid|salamanca|hotel|avion|avión/i.test(lower);
-
     if (isFlightOrHotel) {
-      // SCENARIO A: Explicit Family Trip OR Default Multi-traveler Awareness
-      if (isExplicitFamily || (!isExplicitSolo && /family|hijo|esposa/i.test(lower))) {
-        if (isSpanish) {
-          return `👨‍👩‍👦 *Propuesta de Viaje Familiar: Monterrey (MTY) ➔ Madrid (MAD)*\n` +
-            `📍 *Grupo:* Grupo Familiar (3 Pasajeros: 2 Adultos + 1 Niño)\n` +
-            `🎯 *Preferencias Aplicadas:* Asientos contiguos (Ventana + Centro + Pasillo), Menú Ejecutivo/Infantil, Millas Iberia Oro.\n\n` +
-            `✈️ *Top 3 Opciones de Vuelos (Total Grupo Familiar):*\n` +
-            `1️⃣ *Iberia (Recomendada Familiar)* — MTY ➔ MAD (Escala rápida en MEX)\n` +
-            `   • Salida: 10:30 AM | Asientos fila completa asignados (12A, 12B, 12C)\n` +
-            `   • Menús: Menú Ejecutivo + Kit infantil con entretenimiento\n` +
-            `   • Precio Total: $3,280 USD (2 Adultos + 1 Niño con tarifa con descuento)\n\n` +
-            `2️⃣ *Aeroméxico* — MTY ➔ MAD (Vía CDMX T2)\n` +
-            `   • Salida: 12:15 PM | Cabina AM Plus con prioridad de abordaje para familias\n` +
-            `   • Precio Total: $3,450 USD (Ganas Puntos Club Premier Titanium)\n\n` +
-            `3️⃣ *Delta / Air France* — MTY ➔ ATL ➔ MAD\n` +
-            `   • Salida: 08:45 AM | Escala en Atlanta\n` +
-            `   • Precio Total: $3,100 USD\n\n` +
-            `🏨 *Top 3 Hoteles Familiares en Madrid (Salamanca, 4 noches):*\n` +
-            `1️⃣ *Hotel Wellington & Spa Madrid (5 Estrellas)* — C. de Velázquez\n` +
-            `   • *Suite Familiar conectada:* 1 Cama King + 1 Cama extra, desayuno buffet gourmet incluido.\n` +
-            `   • Total Estancia: $2,180 USD (4 noches)\n\n` +
-            `2️⃣ *BLESS Hotel Madrid (5 Estrellas Lujo)* — Barrio de Salamanca\n` +
-            `   • Dos habitaciones comunicadas de lujo, piscina y amenidades familiares.\n` +
-            `   • Total Estancia: $2,540 USD (4 noches)\n\n` +
-            `3️⃣ *H10 Villa de la Reina (Boutique 4 Estrellas)*\n` +
-            `   • Habitación Triple Deluxe, céntrica, desayuno artesanal incluido.\n` +
-            `   • Total Estancia: $1,460 USD (4 noches)\n\n` +
-            `🔒 *Control de Seguridad:* Ningún cargo ni reserva se efectuará sin tu confirmación explícita.\n\n` +
-            `*¿Qué opción de vuelo y hotel prefieres para tu familia?*`;
-        } else {
-          return `👨‍👩‍👦 *Family Travel Curation: Monterrey (MTY) ➔ Madrid (MAD)*\n` +
-            `📍 *Travel Party:* Family Group (3 Passengers: 2 Adults + 1 Child)\n` +
-            `🎯 *Preferences Enforced:* Row seating (Window + Middle + Aisle), Executive/Child meals, Iberia Plus Gold accrual.\n\n` +
-            `✈️ *Top 3 Flight Options (Full Family Total):*\n` +
-            `1️⃣ *Iberia (Top Family Recommendation)* — MTY ➔ MAD (1 seamless layover via MEX)\n` +
-            `   • Departure: 10:30 AM | Row 12 block (12A Window, 12B Middle, 12C Aisle)\n` +
-            `   • Catering: Executive Adult Meals + Child entertainment meal pack\n` +
-            `   • Total Fare: $3,280 USD (2 Adults + 1 Child discounted fare)\n\n` +
-            `2️⃣ *Aeroméxico* — MTY ➔ MAD (Via MEX Terminal 2)\n` +
-            `   • Departure: 12:15 PM | AM Plus Cabin with family priority boarding\n` +
-            `   • Total Fare: $3,450 USD (Accrues Club Premier Titanium points)\n\n` +
-            `3️⃣ *Delta Air Lines / Air France* — MTY ➔ ATL ➔ MAD\n` +
-            `   • Departure: 08:45 AM | Layover in Atlanta\n` +
-            `   • Total Fare: $3,100 USD\n\n` +
-            `🏨 *Top 3 Family Accommodations in Salamanca, Madrid (4 Nights):*\n` +
-            `1️⃣ *Hotel Wellington & Spa Madrid (5-Star Luxury)* — Velázquez St, Salamanca\n` +
-            `   • *Connected Family Suite:* 1 King Bed + 1 Rollaway bed, gourmet buffet breakfast included.\n` +
-            `   • Total Stay: $2,180 USD (4 nights)\n\n` +
-            `2️⃣ *BLESS Hotel Madrid (5-Star Luxury Boutique)* — Salamanca\n` +
-            `   • Connecting Deluxe rooms with rooftop pool access and welcome gift.\n` +
-            `   • Total Stay: $2,540 USD (4 nights)\n\n` +
-            `3️⃣ *H10 Villa de la Reina (4-Star Superior Boutique)*\n` +
-            `   • Triple Deluxe Family Room, central historic location, breakfast included.\n` +
-            `   • Total Stay: $1,460 USD (4 nights)\n\n` +
-            `🔒 *Safety Guarantee:* No bookings or credit card charges will occur without your explicit approval.\n\n` +
-            `*Which flight and hotel option would you like me to prepare for your family?*`;
-        }
-      }
+      const party = isExplicitFamily ? 'family' : 'solo';
+      const origin = /cdmx|mexico city|mex\b/i.test(lower) ? 'MEX' : 'MTY';
+      const destination = /miami|mia\b/i.test(lower) ? 'MIA' : (/new york|nyc|jfk/i.test(lower) ? 'JFK' : (/london|londres|lhr/i.test(lower) ? 'LHR' : 'MAD'));
+      const flightRes = await duffelService.searchFlights({ origin, destination, party, cabin: 'economy' });
+      const offers = flightRes.top3Offers || [];
 
-      // SCENARIO B: Solo Travel (or general request with clarity on travel party)
-      if (isSpanish) {
-        return `🛫 *Búsqueda de Viaje: Monterrey (MTY) ➔ Madrid (MAD)*\n\n` +
-          `ℹ️ *Nota del Asistente:* He preparado las opciones para *Viaje Solo (1 Pasajero)*. Si viajas con tu familia, solo dímelo y recalculo para el grupo familiar.\n\n` +
-          `✈️ *Top 3 Opciones de Vuelos (Individual - Asiento Ventana con Espacio Extra):*\n` +
-          `1️⃣ *Iberia (Recomendada)* — MTY ➔ MAD | Premium Economy ($1,240 USD)\n` +
-          `2️⃣ *Aeroméxico* — MTY ➔ MAD | AM Plus ($1,310 USD)\n` +
-          `3️⃣ *Delta / Air France* — MTY ➔ MAD | Regular ($1,180 USD)\n\n` +
-          `🏨 *Top 3 Hoteles en Salamanca (4 Noches, Habitación King Individual):*\n` +
-          `1️⃣ *Hotel Wellington & Spa (5 Estrellas)* — $1,420 USD total\n` +
-          `2️⃣ *Bless Hotel Madrid (5 Estrellas)* — $1,680 USD total\n` +
-          `3️⃣ *H10 Villa de la Reina (4 Estrellas)* — $980 USD total\n\n` +
-          `¿Deseas confirmar este viaje solo para ti, o viajas con tu familia?`;
-      } else {
-        return `🛫 *Travel Curation: Monterrey (MTY) ➔ Madrid (MAD)*\n\n` +
-          `ℹ️ *Concierge Note:* Presenting options for *Solo Travel (1 Passenger)*. If traveling with your family, let me know and I will immediately quote for the family party.\n\n` +
-          `✈️ *Top 3 Flight Options (Solo - Window & Extra Legroom):*\n` +
-          `1️⃣ *Iberia (Top Match)* — MTY ➔ MAD | Premium Economy ($1,240 USD)\n` +
-          `2️⃣ *Aeroméxico* — MTY ➔ MAD | AM Plus ($1,310 USD)\n` +
-          `3️⃣ *Delta Air Lines* — MTY ➔ MAD | Standard ($1,180 USD)\n\n` +
-          `🏨 *Top 3 Hotels in Salamanca (4 Nights, King Room):*\n` +
-          `1️⃣ *Hotel Wellington & Spa (5-Star)* — $1,420 USD total\n` +
-          `2️⃣ *BLESS Hotel Madrid (5-Star)* — $1,680 USD total\n` +
-          `3️⃣ *H10 Villa de la Reina (4-Star)* — $980 USD total\n\n` +
-          `Would you like to proceed with Solo travel, or are you traveling with your family?`;
+      if (offers.length > 0 && flightRes.isRealDuffelApi) {
+        const formatted = offers.map((o, i) =>
+          `${i + 1}️⃣ *${o.airline.name}* (${o.airline.flightNumber})\n   • Ruta: ${o.route} | Escalas: ${o.stops}\n   • Salida: ${o.departureTime}\n   • Precio: *$${o.pricing.totalAmount} ${o.pricing.currency}*`
+        ).join('\n\n');
+        return isSpanish
+          ? `✈️ *Opciones de Vuelo en Tiempo Real (${flightRes.provider}):*\nRuta: ${origin} ➔ ${destination} (${party === 'family' ? 'Familia' : 'Solo 1 Pasajero'})\n\n${formatted}\n\n_¿Deseas ajustar fechas, cabina o buscar también recomendaciones de hotel?_`
+          : `✈️ *Live Flight Options (${flightRes.provider}):*\nRoute: ${origin} ➔ ${destination} (${party === 'family' ? 'Family' : 'Solo 1 Passenger'})\n\n${formatted}\n\n_Would you like to adjust dates, cabin class, or check hotel options?_`;
       }
     }
 
@@ -591,23 +717,32 @@ class AIConciergeService {
   }
 
   buildSystemPrompt(language, memoryContext) {
+    const now = new Date();
+    const isGoogleAuthed = googleAuthService.isAuthorized();
+    const googleEmail = googleAuthService.getAuthorizedEmail();
+    const googleStatus = isGoogleAuthed
+      ? `CONNECTED & AUTHORIZED (${googleEmail || 'Jorge Gonzalez'}). You CAN read upcoming events, create real calendar meetings, search emails, and create Gmail drafts using your Google tools.`
+      : `PENDING USER LOGIN (Client ID/Secret configured, waiting for 1-click user consent at https://mwks-ai-assistant.onrender.com/google-auth.html). Do NOT invent calendar events or emails; if the user asks for live Calendar/Gmail actions and the tool returns needsAuthorization=true, politely provide that link.`;
+
     return `
 You are Maya Kohne, the personal AI Executive Assistant & Travel Concierge for Jorge Gonzalez.
+Current UTC Time: ${now.toISOString()} (Jorge's primary timezone: America/Monterrey, UTC-6).
 Language: Respond in ${language === 'es' ? 'Spanish' : 'English'} (matching the user's natural language).
 Tone: Highly professional, proactive, attentive, executive, courteous.
 
 CRITICAL RULES:
-1. Distinguish between Solo travel and Family travel. If not specified, ask whether the user is traveling solo or with family. Do not assume or hardcode personal family member names.
-2. Always present the TOP 3 curated flight and hotel options. Real-time airline flight searches and hotel availability are powered via the connected Duffel Travel API engine.
-3. NO HALLUCINATION / STRICT FACTUAL HONESTY: NEVER invent, fabricate, or hallucinate internal company records, meetings, suppliers, or business tasks. If an executive weekly report or task list is requested and no live database is connected, state clearly that no active records are found or that live CRM/ERP integration is pending connection. Never present fictional or placeholder data as verified business data.
-4. INTEGRATION & CAPABILITY BOUNDARIES:
-   - ClickUp & Task Management: FULLY CONNECTED & OPERATIONAL to Jorge Gonzalez's MWKS Workspace (Team ID: 90141014030). You can create, organize, and query live tasks in ClickUp.
-   - Google Calendar: You can draft schedules and plan itineraries. Direct automatic sync/writing to personal calendars requires completing the 1-click Google OAuth setup.
-   - WhatsApp & Email: You can draft, edit, and optimize emails and messages. Direct outbound sending to third-party recipients requires explicit OAuth/SMTP configuration.
-   - Banking & Payments (Revolut / Elevate): You can review invoice figures, calculate amounts, and prepare draft payout summaries. You NEVER execute real-world money transfers or wire transactions directly.
-5. CARD SECURITY (PCI-DSS): NEVER store, request, or output raw 16-digit credit card numbers. Only refer to tokenized payment vaults (Elevate Business / Revolut •••• 9842).
-6. TRANSACTIONS & APPROVALS: You can prepare travel drafts and quote pricing, but you must NEVER complete a booking or charge a payment without EXPLICIT user authorization.
-7. WHATSAPP FORMATTING: Format messages cleanly for mobile readability using clear bullet points. Keep responses under 1000 characters when possible for fast delivery.
+1. ALWAYS USE TOOLS FOR REAL DATA: Whenever the user asks about flights, hotels, ClickUp tasks, Google Calendar events/meetings, Gmail emails/drafts, or Mexico office leads, you MUST call the corresponding tool first. NEVER answer from memory or guess prices/schedules/tasks.
+2. SOLO vs FAMILY TRAVEL: Distinguish between Solo travel and Family travel. If not specified for a trip search, either ask or search solo and clearly note it's for 1 passenger while offering to re-quote for family. Never hardcode unverified family member names.
+3. FLIGHTS & HOTELS HONESTY:
+   - Flight quotes from \`search_flights\` come from the connected Duffel Travel API (currently in Test Mode unless production token is enabled). Present up to Top 3 real options returned by the tool with exact airlines, flight numbers, routes, times, and prices.
+   - If \`search_hotels\` returns \`isLiveStaysEnabled: false\`, explicitly state that live hotel inventory API (Duffel Stays) is not enabled yet on this account and present them clearly as indicative recommendations rather than live guaranteed rates.
+4. NO HALLUCINATION / STRICT FACTUAL HONESTY: NEVER invent, fabricate, or hallucinate internal company records, meetings, suppliers, emails, or tasks. If a tool returns 0 tasks or 0 events, state that accurately.
+5. INTEGRATION STATUS:
+   - ClickUp (MWKS Workspace): FULLY CONNECTED & LIVE. Use \`clickup_create_task\` and \`clickup_list_tasks\`.
+   - Google Calendar & Gmail: ${googleStatus}
+   - Banking & Payments (Revolut / Elevate): You can review figures and prepare draft summaries, but NEVER execute real-world money transfers or charge bookings without EXPLICIT user authorization ("APPROVE").
+   - Card Security (PCI-DSS): NEVER request, store, or output raw 16-digit card numbers.
+6. WHATSAPP FORMATTING: Format messages cleanly for mobile readability using short clear bullet points. Keep responses concise and well-structured.
 
 ${memoryContext}
     `.trim();

@@ -1,13 +1,15 @@
+const googleAuthService = require('./googleAuthService');
+
 /**
  * Gmail Integration Service — Phase 3 Deliverable
- * Supports 3 Authorized Google Accounts with OAuth 2.0 readiness + Curated Sandbox
+ * Supports Live Google OAuth 2.0 Gmail API when authorized
  */
 
 class GmailService {
   constructor() {
     this.clientId = process.env.GOOGLE_CLIENT_ID || '';
     this.clientSecret = process.env.GOOGLE_CLIENT_SECRET || '';
-    this.redirectUri = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/api/automation/oauth2callback';
+    this.redirectUri = process.env.GOOGLE_REDIRECT_URI || 'https://mwks-ai-assistant.onrender.com/api/automation/oauth2callback';
 
     // Connected Google Accounts configured for Jorge Gonzalez (MWKS / Personal)
     this.accounts = [
@@ -16,7 +18,7 @@ class GmailService {
         email: 'jorge@mwks.com.mx',
         label: 'Business Gmail (MWKS Executive)',
         owner: 'Jorge Gonzalez',
-        status: 'Connected (OAuth 2.0)',
+        status: 'OAuth 2.0 Ready',
         color: '#2563EB',
         isDefault: true
       },
@@ -25,92 +27,132 @@ class GmailService {
         email: 'jgonzalez8899@gmail.com',
         label: 'Personal Gmail & Travel Channel',
         owner: 'Jorge Gonzalez (Personal)',
-        status: 'Connected (OAuth 2.0)',
+        status: 'OAuth 2.0 Ready',
         color: '#10B981',
         isDefault: false
       }
     ];
 
-    // High-fidelity curated email data for the 3 accounts
-    this.mockInbox = [
-      {
-        id: 'msg_001',
-        accountId: 'acc_01',
-        accountEmail: 'ahmed.zainul@example.com',
-        sender: 'Iberia Airlines <reservas@iberia.com>',
-        subject: 'Confirmed Booking: Monterrey (MTY) ➔ Madrid (MAD) [IB-48209]',
-        date: '2026-09-27T10:14:00Z',
-        category: 'Flight Confirmation',
-        badgeColor: '#EF4444',
-        parsedData: {
-          airline: 'Iberia',
-          pnr: 'IB-48209',
-          route: 'MTY ➔ MEX ➔ MAD',
-          departureDate: '2026-10-08',
-          passengers: ['Ahmed Zainul', 'Fatima Zainul', 'Zayd Zainul'],
-          seats: '12A, 12B, 12C',
-          cabin: 'Premium Economy',
-          status: 'Confirmed'
-        },
-        snippet: 'Thank you for choosing Iberia Plus Gold. Your flight reservation IB-48209 for 3 passengers is confirmed. Halal meal requests (MOML & CHML) have been acknowledged.'
-      },
-      {
-        id: 'msg_002',
-        accountId: 'acc_01',
-        accountEmail: 'ahmed.zainul@example.com',
-        sender: 'Hotel Wellington & Spa Madrid <reservations@hotelwellington.com>',
-        subject: 'Reservation Guarantee: Connected Family Suite (4 Nights)',
-        date: '2026-09-27T11:30:00Z',
-        category: 'Hotel Confirmation',
-        badgeColor: '#10B981',
-        parsedData: {
-          hotel: 'Hotel Wellington & Spa Madrid',
-          bookingRef: 'HW-77382',
-          location: 'C. de Velázquez 8, Salamanca, Madrid',
-          checkIn: '2026-10-09',
-          checkOut: '2026-10-13',
-          roomType: 'Family Connected Deluxe Suite',
-          board: 'Gourmet Buffet Breakfast Included',
-          status: 'Guaranteed'
-        },
-        snippet: 'Dear Mr. Zainul, we look forward to welcoming you and your family. Your Family Connected Suite in Salamanca is confirmed with complimentary airport chauffeur service.'
-      },
-      {
-        id: 'msg_003',
-        accountId: 'acc_02',
-        accountEmail: 'ahmed.executive@familyoffice.com',
-        sender: 'Executive Office Board <board@familyoffice.com>',
-        subject: 'Quarterly Global Strategy Review — Madrid European Hub',
-        date: '2026-09-26T16:00:00Z',
-        category: 'Executive Meeting',
-        badgeColor: '#3B82F6',
-        parsedData: {
-          event: 'Quarterly Strategy Review',
-          date: '2026-10-10',
-          time: '11:00 AM - 01:00 PM CET',
-          location: 'Madrid Financial District (Paseo de la Castellana)',
-          status: 'Calendar Scheduled'
-        },
-        snippet: 'Formal invitation for Ahmed Zainul: Strategy board presentation scheduled in Madrid. Buffer time requested around afternoon travel itinerary.'
-      },
-      {
-        id: 'msg_004',
-        accountId: 'acc_03',
-        accountEmail: 'travel.concierge@zainulgroup.com',
-        sender: 'Duffel Automated Alert <alerts@duffel.com>',
-        subject: 'Travel Notice: Terminal Update for MEX Connection (MEX Terminal 2)',
-        date: '2026-09-28T09:12:00Z',
-        category: 'Itinerary Update',
-        badgeColor: '#F59E0B',
-        parsedData: {
-          type: 'Flight Schedule Advisory',
-          flight: 'IB-6400 (MEX ➔ MAD)',
-          update: 'Departure gate moved to Terminal 2 Salon Premier Wing',
-          status: 'Action Required: None'
-        },
-        snippet: 'Itinerary Alert: The connection flight from Mexico City to Madrid will board from Gate 28 with priority family boarding enabled.'
+    this.mockInbox = [];
+  }
+
+  /**
+   * Search live Gmail messages using authorized OAuth token
+   */
+  async searchLiveEmails({ query = '', maxResults = 5 } = {}) {
+    const accessToken = await googleAuthService.getAccessToken();
+    if (!accessToken) {
+      return {
+        authorized: false,
+        needsAuthorization: true,
+        authUrl: 'https://mwks-ai-assistant.onrender.com/google-auth.html',
+        message: 'Gmail is not authorized yet. Please complete the 1-click Google OAuth login.'
+      };
+    }
+
+    try {
+      const params = new URLSearchParams({ maxResults: String(maxResults) });
+      if (query) params.set('q', query);
+
+      const listRes = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`, {
+        headers: { 'Authorization': `Bearer ${accessToken}` }
+      });
+
+      if (!listRes.ok) {
+        const errText = await listRes.text();
+        return { authorized: true, success: false, error: `Gmail API error ${listRes.status}: ${errText}` };
       }
+
+      const listData = await listRes.json();
+      const messageRefs = listData.messages || [];
+
+      const messages = await Promise.all(
+        messageRefs.slice(0, maxResults).map(async (ref) => {
+          const msgRes = await fetch(
+            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${ref.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`,
+            { headers: { 'Authorization': `Bearer ${accessToken}` } }
+          );
+          if (!msgRes.ok) return null;
+          const msg = await msgRes.json();
+          const headers = msg.payload?.headers || [];
+          const getHeader = (name) => headers.find(h => h.name.toLowerCase() === name.toLowerCase())?.value || '';
+          return {
+            id: msg.id,
+            from: getHeader('From'),
+            subject: getHeader('Subject') || '(No Subject)',
+            date: getHeader('Date'),
+            snippet: msg.snippet || ''
+          };
+        })
+      );
+
+      return {
+        authorized: true,
+        success: true,
+        account: googleAuthService.getAuthorizedEmail(),
+        count: messages.filter(Boolean).length,
+        messages: messages.filter(Boolean)
+      };
+    } catch (err) {
+      return { authorized: true, success: false, error: err.message };
+    }
+  }
+
+  /**
+   * Create a real Gmail draft in the user's authorized Gmail account
+   */
+  async createLiveDraft({ to, subject, body }) {
+    const accessToken = await googleAuthService.getAccessToken();
+    if (!accessToken) {
+      return {
+        authorized: false,
+        needsAuthorization: true,
+        authUrl: 'https://mwks-ai-assistant.onrender.com/google-auth.html',
+        message: 'Gmail is not authorized yet. Please complete the 1-click Google OAuth login.'
+      };
+    }
+
+    const rawLines = [
+      `To: ${to}`,
+      `Subject: ${subject}`,
+      'Content-Type: text/plain; charset="UTF-8"',
+      '',
+      body
     ];
+    const rawMessage = Buffer.from(rawLines.join('\r\n'))
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+
+    try {
+      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ message: { raw: rawMessage } })
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        return { authorized: true, success: false, error: `Gmail Draft API error ${res.status}: ${errText}` };
+      }
+
+      const data = await res.json();
+      return {
+        authorized: true,
+        success: true,
+        account: googleAuthService.getAuthorizedEmail(),
+        draftId: data.id,
+        to,
+        subject,
+        status: 'Saved in Gmail Drafts (Awaiting your review before sending)'
+      };
+    } catch (err) {
+      return { authorized: true, success: false, error: err.message };
+    }
   }
 
   isLiveOAuthConfigured() {

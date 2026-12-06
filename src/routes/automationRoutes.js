@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const gmailService = require('../services/gmailService');
 const calendarService = require('../services/calendarService');
+const googleAuthService = require('../services/googleAuthService');
 
 /**
  * Phase 3 Routes: Personal Automation (3 Gmail Accounts + Google Calendars)
@@ -53,8 +54,14 @@ router.post('/emails/draft', async (req, res) => {
 router.get('/calendar/events', async (req, res) => {
   try {
     const calendars = calendarService.getCalendars();
+    if (googleAuthService.isAuthorized()) {
+      const live = await calendarService.getLiveEvents({ maxResults: 15 });
+      if (live.success) {
+        return res.json({ success: true, authorized: true, account: live.account, calendars, events: live.events });
+      }
+    }
     const events = await calendarService.getAllEvents();
-    res.json({ success: true, calendars, events });
+    res.json({ success: true, authorized: googleAuthService.isAuthorized(), calendars, events });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -87,17 +94,20 @@ router.post('/calendar/schedule', async (req, res) => {
 
 // 8. Phase 3 System Status
 router.get('/status', (req, res) => {
+  const isAuthed = googleAuthService.isAuthorized();
   res.json({
     success: true,
-    phase: 'Phase 3 — Personal Automation (3 Gmail Accounts + Google Calendars)',
+    phase: 'Phase 3 — Personal Automation (Gmail + Google Calendar)',
+    googleAuthorized: isAuthed,
+    authorizedAccount: googleAuthService.getAuthorizedEmail(),
     gmailIntegration: {
-      connectedAccountsCount: 3,
-      authMethod: gmailService.isLiveOAuthConfigured() ? 'Live Google OAuth 2.0' : 'OAuth 2.0 Ready Sandbox',
-      features: ['Confirmation Parsing', 'PNR & E-Ticket Extraction', 'Itinerary Change Detection', 'Authorized Email Drafting']
+      connectedAccountsCount: isAuthed ? 1 : 0,
+      authMethod: isAuthed ? 'Live Google OAuth 2.0 (Active Token)' : (gmailService.isLiveOAuthConfigured() ? 'OAuth Configured (Pending User Login)' : 'OAuth Not Configured'),
+      features: ['Email Search', 'Itinerary Lookup', 'Gmail Draft Creation']
     },
     calendarIntegration: {
-      activeCalendarsCount: 3,
-      features: ['Automated Flight/Hotel Scheduling', 'Multi-Account Conflict Detection', 'Buffer Times & Reminders']
+      activeCalendarsCount: isAuthed ? 1 : 0,
+      features: ['Live Event Creation', 'Upcoming Schedule Check', 'Travel Conflict Detection']
     }
   });
 });
@@ -109,7 +119,12 @@ router.get('/google/login', (req, res) => {
   if (!clientId) {
     return res.status(500).send('<h3>Google Client ID not configured in environment variables</h3>');
   }
-  const scope = encodeURIComponent('https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/userinfo.email');
+  const scope = encodeURIComponent([
+    'https://www.googleapis.com/auth/calendar',
+    'https://www.googleapis.com/auth/gmail.readonly',
+    'https://www.googleapis.com/auth/gmail.compose',
+    'https://www.googleapis.com/auth/userinfo.email'
+  ].join(' '));
   const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scope}&access_type=offline&prompt=consent`;
   res.redirect(authUrl);
 });
@@ -147,7 +162,23 @@ router.get('/oauth2callback', async (req, res) => {
     }
 
     const tokenData = await tokenRes.json();
-    console.log('[Google OAuth] Successfully retrieved access token and refresh token!');
+
+    // Fetch authenticated Google email address
+    let userEmail = 'jorge@mwks.com.mx';
+    try {
+      const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { 'Authorization': `Bearer ${tokenData.access_token}` }
+      });
+      if (userRes.ok) {
+        const userInfo = await userRes.json();
+        if (userInfo.email) userEmail = userInfo.email;
+      }
+    } catch (e) {
+      console.warn('[Google OAuth] Could not fetch userinfo:', e.message);
+    }
+
+    googleAuthService.saveTokens(tokenData, userEmail);
+    console.log(`[Google OAuth] Successfully retrieved and saved tokens for ${userEmail}`);
 
     res.send(`
       <!DOCTYPE html>
@@ -160,14 +191,16 @@ router.get('/oauth2callback', async (req, res) => {
           .card { background: #1e293b; padding: 40px; border-radius: 16px; border: 1px solid #334155; text-align: center; max-width: 500px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
           h2 { color: #22c55e; margin-bottom: 12px; }
           p { color: #94a3b8; font-size: 15px; line-height: 1.5; }
-          .btn { display: inline-block; margin-top: 24px; padding: 12px 24px; background: #2563eb; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; }
+          .email-pill { display: inline-block; background: #0f172a; border: 1px solid #334155; color: #38bdf8; padding: 6px 14px; border-radius: 20px; font-weight: 600; margin: 8px 0 16px; }
+          .btn { display: inline-block; margin-top: 16px; padding: 12px 24px; background: #2563eb; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; }
         </style>
       </head>
       <body>
         <div class="card">
           <h2>✓ Google Workspace Connected!</h2>
+          <div class="email-pill">${userEmail}</div>
           <p>Your Google Calendar and Gmail have been securely authorized for Maya Kohne (MWKS Executive Assistant).</p>
-          <p>You can now schedule meetings and verify itineraries directly via WhatsApp.</p>
+          <p>You can now read/schedule meetings and create Gmail drafts directly via WhatsApp.</p>
           <a class="btn" href="/google-auth.html">Return to Dashboard</a>
         </div>
       </body>

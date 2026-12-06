@@ -13,52 +13,101 @@ class DuffelService {
   /**
    * Search flights via Duffel API (or realistic sandbox mock)
    */
-  async searchFlights({ origin = 'MTY', destination = 'MAD', departureDate, returnDate, party = 'family', cabin = 'premium_economy' }) {
+  async searchFlights({ origin = 'MTY', destination = 'MAD', departureDate, returnDate, party = 'solo', cabin = 'economy' }) {
     if (this.isLiveApiConfigured()) {
       try {
-        return await this.fetchLiveDuffelFlights({ origin, destination, departureDate, cabin });
+        return await this.fetchLiveDuffelFlights({ origin, destination, departureDate, returnDate, party, cabin });
       } catch (err) {
-        console.warn('Live Duffel API call failed, using high-fidelity curated sandbox:', err.message);
+        console.warn('Live Duffel API call failed, using curated fallback:', err.message);
       }
     }
     return this.getCuratedFlightOffers({ origin, destination, departureDate, party });
   }
 
   /**
-   * Search hotels via Duffel Stays API (or realistic sandbox mock)
+   * Search hotels via Duffel Stays API (or preference-based recommendations when Stays is not enabled)
    */
-  async searchHotels({ destination = 'Madrid', neighborhood = 'Salamanca', checkInDate, nights = 4, party = 'family' }) {
+  async searchHotels({ destination = 'Madrid', neighborhood = 'Salamanca', checkInDate, nights = 4, party = 'solo' }) {
     if (this.isLiveApiConfigured()) {
       try {
-        return await this.fetchLiveDuffelHotels({ destination, checkInDate, nights });
+        const liveHotels = await this.fetchLiveDuffelHotels({ destination, checkInDate, nights, party });
+        if (liveHotels && liveHotels.length > 0) {
+          return {
+            provider: 'Duffel Stays API (Live)',
+            isLiveStaysEnabled: true,
+            destination,
+            neighborhood,
+            stayDuration: `${nights} Nights`,
+            curatedTopCount: liveHotels.length,
+            top3Hotels: liveHotels
+          };
+        }
       } catch (err) {
-        console.warn('Live Duffel Stays call failed, using curated sandbox:', err.message);
+        console.warn('Duffel Stays API unavailable on current token:', err.message);
       }
     }
-    return this.getCuratedHotelOffers({ destination, neighborhood, nights, party });
+    const fallback = this.getCuratedHotelOffers({ destination, neighborhood, nights, party });
+    return {
+      ...fallback,
+      isLiveStaysEnabled: false,
+      note: 'Duffel Stays hotel inventory API is not enabled on this Duffel account yet; these are indicative preference-matched hotel suggestions, not live verified rates.'
+    };
+  }
+
+  /**
+   * Ensure date string is a valid future YYYY-MM-DD
+   */
+  resolveFutureDate(dateStr, defaultDaysAhead = 14) {
+    const fallback = new Date(Date.now() + defaultDaysAhead * 86400000).toISOString().split('T')[0];
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      return fallback;
+    }
+    const parsed = new Date(dateStr + 'T12:00:00Z');
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    if (isNaN(parsed.getTime()) || parsed < today) {
+      return fallback;
+    }
+    return dateStr;
   }
 
   /**
    * Real Duffel API call for flights
    */
-  async fetchLiveDuffelFlights({ origin, destination, departureDate, cabin }) {
-    const passengers = [
-      { type: 'adult' },
-      { type: 'adult' },
-      { type: 'child', age: 8 }
+  async fetchLiveDuffelFlights({ origin, destination, departureDate, returnDate, party = 'solo', cabin = 'economy' }) {
+    const isFamily = party === 'family' || party === 'all';
+    const passengers = isFamily
+      ? [{ type: 'adult' }, { type: 'adult' }, { type: 'child', age: 8 }]
+      : [{ type: 'adult' }];
+
+    const depDate = this.resolveFutureDate(departureDate, 14);
+    const slices = [
+      {
+        origin: origin.toUpperCase(),
+        destination: destination.toUpperCase(),
+        departure_date: depDate
+      }
     ];
+
+    if (returnDate) {
+      const retDate = this.resolveFutureDate(returnDate, 19);
+      if (retDate >= depDate) {
+        slices.push({
+          origin: destination.toUpperCase(),
+          destination: origin.toUpperCase(),
+          departure_date: retDate
+        });
+      }
+    }
+
+    const validCabins = ['economy', 'premium_economy', 'business', 'first'];
+    const normalizedCabin = validCabins.includes(cabin) ? cabin : 'economy';
 
     const body = {
       data: {
-        slices: [
-          {
-            origin,
-            destination,
-            departure_date: departureDate || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]
-          }
-        ],
+        slices,
         passengers,
-        cabin_class: cabin === 'business' ? 'business' : 'premium_economy'
+        cabin_class: normalizedCabin
       }
     };
 
@@ -73,18 +122,109 @@ class DuffelService {
     });
 
     if (!res.ok) {
-      throw new Error(`Duffel API error: ${res.status} ${res.statusText}`);
+      const errText = await res.text();
+      throw new Error(`Duffel API error ${res.status}: ${errText}`);
     }
 
     const json = await res.json();
     const rawOffers = json.data?.offers || [];
-    return this.rankTop3FlightOffers(rawOffers);
+    return this.rankTop3FlightOffers(rawOffers, {
+      origin: origin.toUpperCase(),
+      destination: destination.toUpperCase(),
+      departureDate: depDate,
+      returnDate: slices[1]?.departure_date || null,
+      party: isFamily ? 'family' : 'solo',
+      cabin: normalizedCabin
+    });
+  }
+
+  /**
+   * Format and rank Top 3 real Duffel API v2 offers
+   */
+  rankTop3FlightOffers(rawOffers, { origin, destination, departureDate, returnDate, party, cabin }) {
+    if (!Array.isArray(rawOffers) || rawOffers.length === 0) {
+      throw new Error('Duffel returned 0 live offers for this route/date');
+    }
+
+    const preferredCodes = ['IB', 'AM'];
+    const sorted = [...rawOffers].sort((a, b) => {
+      const priceA = parseFloat(a.total_amount || '999999');
+      const priceB = parseFloat(b.total_amount || '999999');
+      const prefA = preferredCodes.includes(a.owner?.iata_code) ? 0 : 1;
+      const prefB = preferredCodes.includes(b.owner?.iata_code) ? 0 : 1;
+      if (prefA !== prefB && Math.abs(priceA - priceB) < 150) {
+        return prefA - prefB;
+      }
+      return priceA - priceB;
+    });
+
+    const top3 = sorted.slice(0, 3).map((offer, idx) => {
+      const firstSlice = offer.slices?.[0] || {};
+      const segments = firstSlice.segments || [];
+      const firstSeg = segments[0] || {};
+      const lastSeg = segments[segments.length - 1] || firstSeg;
+      const carrierCode = offer.owner?.iata_code || firstSeg.marketing_carrier?.iata_code || 'XX';
+      const carrierName = offer.owner?.name || firstSeg.marketing_carrier?.name || 'Airline';
+      const flightNumbers = segments
+        .map(s => `${s.marketing_carrier?.iata_code || carrierCode}${s.marketing_carrier_flight_number || s.operating_carrier_flight_number || ''}`)
+        .filter(Boolean)
+        .join(' / ');
+
+      const routePoints = segments.length > 0
+        ? [segments[0].origin?.iata_code, ...segments.map(s => s.destination?.iata_code)].filter(Boolean).join(' ➔ ')
+        : `${origin} ➔ ${destination}`;
+
+      const depAt = firstSeg.departing_at || departureDate;
+      const arrAt = lastSeg.arriving_at || '';
+      const stopsCount = Math.max(0, segments.length - 1);
+
+      return {
+        rank: idx + 1,
+        isRecommended: idx === 0,
+        matchReason: idx === 0
+          ? `Best live Duffel option (${stopsCount === 0 ? 'Non-stop' : `${stopsCount} stop`})`
+          : `Alternative live Duffel fare`,
+        id: offer.id,
+        airline: {
+          name: carrierName,
+          code: carrierCode,
+          flightNumber: flightNumbers || carrierCode,
+          logo: offer.owner?.logo_symbol_url || ''
+        },
+        route: routePoints,
+        departureTime: depAt,
+        arrivalTime: arrAt,
+        duration: (firstSlice.duration || '').replace('PT', '').toLowerCase() || 'See itinerary',
+        stops: stopsCount,
+        cabinClass: cabin,
+        expiresAt: offer.expires_at || null,
+        pricing: {
+          currency: offer.total_currency || 'USD',
+          totalAmount: parseFloat(offer.total_amount || '0')
+        }
+      };
+    });
+
+    return {
+      provider: this.apiToken.startsWith('duffel_live_') ? 'Duffel Live Production API' : 'Duffel API (Test Mode - Live Airline Inventory)',
+      isRealDuffelApi: true,
+      query: { origin, destination, departureDate, returnDate, party, cabin },
+      totalOffersFound: rawOffers.length,
+      curatedTopCount: top3.length,
+      top3Offers: top3
+    };
   }
 
   /**
    * Real Duffel Stays API call for accommodations
    */
-  async fetchLiveDuffelHotels({ destination, checkInDate, nights }) {
+  async fetchLiveDuffelHotels({ destination, checkInDate, nights = 4, party = 'solo' }) {
+    const cin = this.resolveFutureDate(checkInDate, 14);
+    const coutDate = new Date(new Date(cin + 'T12:00:00Z').getTime() + nights * 86400000).toISOString().split('T')[0];
+    const guests = party === 'family'
+      ? [{ type: 'adult' }, { type: 'adult' }, { type: 'child', age: 8 }]
+      : [{ type: 'adult' }];
+
     const res = await fetch(`${this.baseUrl}/stays/search`, {
       method: 'POST',
       headers: {
@@ -94,11 +234,11 @@ class DuffelService {
       },
       body: JSON.stringify({
         data: {
-          location: { geographic_coordinates: { latitude: 40.428, longitude: -3.684 } }, // Salamanca, Madrid
-          check_in_date: checkInDate || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
-          check_out_date: new Date(Date.now() + 11 * 86400000).toISOString().split('T')[0],
+          location: { radius: 5, geographic_coordinates: { latitude: 40.428, longitude: -3.684 } },
+          check_in_date: cin,
+          check_out_date: coutDate,
           rooms: 1,
-          guests: [{ type: 'adult' }, { type: 'adult' }, { type: 'child', age: 8 }]
+          guests
         }
       })
     });
