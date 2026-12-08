@@ -382,9 +382,9 @@ class AIConciergeService {
     // 1. Standalone Greetings only (e.g. "hi", "hello", "hola")
     if (/^(hi|hello|hey|hola|buenos d[ií]as|buenas tardes|que tal|qu[eé] tal)[\s!.,?]*$/i.test(lower.trim())) {
       if (isSpanish) {
-        return `¡Hola! Soy Maya Kohne, tu Asistente Ejecutiva Personal (AI Executive & Travel Concierge).\n\nTengo registradas tus preferencias aprobadas:\n• Aerolíneas: Iberia (Oro) y Aeroméxico (Titanium)\n• Asientos: Ventana con espacio extra para piernas\n• Hoteles: 4-5 Estrellas en distritos céntricos (ej. Salamanca)\n• Comidas: Opciones ejecutivas y familiares\n\n¿Viajas solo o con tu familia? Por ejemplo:\n1️⃣ *"Búscame vuelos y hotel en Madrid para mi familia"*\n2️⃣ *"Búscame vuelos a Madrid para mí solo (Solo travel)"*`;
+        return `¡Hola! Soy Eva Ferrara, tu Asistente Ejecutiva Personal (AI Executive & Travel Concierge).\n\nTengo registradas tus preferencias aprobadas:\n• Aerolíneas: Iberia (Oro) y Aeroméxico (Titanium)\n• Asientos: Ventana con espacio extra para piernas\n• Hoteles: 4-5 Estrellas en distritos céntricos (ej. Salamanca)\n• Comidas: Opciones ejecutivas y familiares\n\n¿Viajas solo o con tu familia? Por ejemplo:\n1️⃣ *"Búscame vuelos y hotel en Madrid para mi familia"*\n2️⃣ *"Búscame vuelos a Madrid para mí solo (Solo travel)"*`;
       } else {
-        return `Hello! I'm Maya Kohne, your Personal AI Executive Assistant & Travel Concierge.\n\nI have your approved travel preferences on file:\n• Preferred Airlines: Iberia (Gold) & Aeroméxico (Titanium)\n• Seating: Window extra legroom (Comfort / Exit row)\n• Hotels: 4-5 Star Luxury in central areas (e.g. Salamanca)\n• Meals: Executive & Family meal preferences\n\nAre you traveling solo or with your family? For example:\n1️⃣ *"Find flights and a hotel in Madrid for my family"*\n2️⃣ *"Find flights to Madrid for just me (Solo travel)"*`;
+        return `Hello! I'm Eva Ferrara, your Personal AI Executive Assistant & Travel Concierge.\n\nI have your approved travel preferences on file:\n• Preferred Airlines: Iberia (Gold) & Aeroméxico (Titanium)\n• Seating: Window extra legroom (Comfort / Exit row)\n• Hotels: 4-5 Star Luxury in central areas (e.g. Salamanca)\n• Meals: Executive & Family meal preferences\n\nAre you traveling solo or with your family? For example:\n1️⃣ *"Find flights and a hotel in Madrid for my family"*\n2️⃣ *"Find flights to Madrid for just me (Solo travel)"*`;
       }
     }
 
@@ -647,8 +647,8 @@ class AIConciergeService {
   async handleClickUpCreateTask(message, detectedLang) {
     const isSpanish = detectedLang === 'es';
     let taskName = message
-      .replace(/^(?:maya|hola|hey|oye)?[\s,:]*(?:por\s+favor\s+)?(?:crea|crear|agrega|agregar|nueva)\s+(?:una\s+)?tarea(?:\s+en\s+clickup)?(?:\s+que\s+se\s+llame|\s+de|\s*:)?/i, '')
-      .replace(/^(?:maya|hi|hey)?[\s,:]*(?:please\s+)?(?:create|add)\s+(?:a\s+)?(?:new\s+)?task(?:\s+in\s+clickup)?(?:\s+called|\s+to|\s*:)?/i, '')
+      .replace(/^(?:eva|maya|hola|hey|oye)?[\s,:]*(?:por\s+favor\s+)?(?:crea|crear|agrega|agregar|nueva)\s+(?:una\s+)?tarea(?:\s+en\s+clickup)?(?:\s+que\s+se\s+llame|\s+de|\s*:)?/i, '')
+      .replace(/^(?:eva|maya|hi|hey)?[\s,:]*(?:please\s+)?(?:create|add)\s+(?:a\s+)?(?:new\s+)?task(?:\s+in\s+clickup)?(?:\s+called|\s+to|\s*:)?/i, '')
       .trim();
 
     if (!taskName || taskName.length < 2) {
@@ -657,7 +657,7 @@ class AIConciergeService {
 
     const res = await clickupService.createTask({
       name: taskName,
-      description: `Task created via WhatsApp by Jorge Gonzalez\nProcessed by Maya Kohne (Executive Assistant)\nTimestamp: ${new Date().toISOString()}`
+      description: `Task created via WhatsApp by Jorge Gonzalez\nProcessed by Eva Ferrara (Executive Assistant)\nTimestamp: ${new Date().toISOString()}`
     });
 
     if (res.success && res.task) {
@@ -725,7 +725,7 @@ class AIConciergeService {
       : `PENDING USER LOGIN (Client ID/Secret configured, waiting for 1-click user consent at https://mwks-ai-assistant.onrender.com/google-auth.html). Do NOT invent calendar events or emails; if the user asks for live Calendar/Gmail actions and the tool returns needsAuthorization=true, politely provide that link.`;
 
     return `
-You are Maya Kohne, the personal AI Executive Assistant & Travel Concierge for Jorge Gonzalez.
+You are Eva Ferrara, the personal AI Executive Assistant & Travel Concierge for Jorge Gonzalez.
 Current UTC Time: ${now.toISOString()} (Jorge's primary timezone: America/Monterrey, UTC-6).
 Language: Respond in ${language === 'es' ? 'Spanish' : 'English'} (matching the user's natural language).
 Tone: Highly professional, proactive, attentive, executive, courteous.

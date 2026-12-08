@@ -106,7 +106,7 @@ class CalendarService {
     const eventBody = {
       summary,
       location,
-      description: description || 'Scheduled by Maya Kohne (MWKS Executive Assistant)',
+      description: description || 'Scheduled by Eva Ferrara (MWKS Executive Assistant)',
       start: {
         dateTime: isNaN(startDate.getTime()) ? startDateTime : startDate.toISOString(),
         timeZone

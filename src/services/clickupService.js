@@ -43,7 +43,7 @@ class ClickUpService {
     const targetListId = listId || this.defaultListId;
     const body = {
       name,
-      description: description || 'Created by Maya Kohne (Executive AI Concierge)',
+      description: description || 'Created by Eva Ferrara (Executive AI Concierge)',
       priority: priority || 3, // 1: Urgent, 2: High, 3: Normal, 4: Low
       status: 'to do'
     };

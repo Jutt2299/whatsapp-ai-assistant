@@ -199,7 +199,7 @@ router.get('/oauth2callback', async (req, res) => {
         <div class="card">
           <h2>✓ Google Workspace Connected!</h2>
           <div class="email-pill">${userEmail}</div>
-          <p>Your Google Calendar and Gmail have been securely authorized for Maya Kohne (MWKS Executive Assistant).</p>
+          <p>Your Google Calendar and Gmail have been securely authorized for Eva Ferrara (MWKS Executive Assistant).</p>
           <p>You can now read/schedule meetings and create Gmail drafts directly via WhatsApp.</p>
           <a class="btn" href="/google-auth.html">Return to Dashboard</a>
         </div>
