@@ -379,12 +379,21 @@ class AIConciergeService {
     const isExplicitFamily = /family|familia|wife|esposa|fatima|son|hijo|zayd|child|niño|kids|todos|all of us/i.test(lower);
     const isExplicitSolo = /just me|solo yo|only me|for myself|solo para mi|viajo solo|solo travel/i.test(lower);
 
-    // 1. Standalone Greetings only (e.g. "hi", "hello", "hola")
-    if (/^(hi|hello|hey|hola|buenos d[ií]as|buenas tardes|que tal|qu[eé] tal)[\s!.,?]*$/i.test(lower.trim())) {
+    // 1. Greetings (single or multi-word like "hi dear", "hello eva", "hola buenos dias")
+    if (/^(hi|hello|hey|hola|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|que\s+tal|qu[eé]\s+tal)(\s+(eva|dear|bro|there|jorge|amiga|asistente))?[\s!.,?]*$/i.test(lower.trim())) {
       if (isSpanish) {
-        return `¡Hola! Soy Eva Ferrara, tu Asistente Ejecutiva Personal (AI Executive & Travel Concierge).\n\nTengo registradas tus preferencias aprobadas:\n• Aerolíneas: Iberia (Oro) y Aeroméxico (Titanium)\n• Asientos: Ventana con espacio extra para piernas\n• Hoteles: 4-5 Estrellas en distritos céntricos (ej. Salamanca)\n• Comidas: Opciones ejecutivas y familiares\n\n¿Viajas solo o con tu familia? Por ejemplo:\n1️⃣ *"Búscame vuelos y hotel en Madrid para mi familia"*\n2️⃣ *"Búscame vuelos a Madrid para mí solo (Solo travel)"*`;
+        return `¡Hola! Soy *Eva Ferrara*, tu Asistente Ejecutiva Personal.\n\nEstoy conectada y lista para ayudarte con:\n• 📋 *ClickUp (MWKS):* Consultar y crear tareas en vivo\n• ✈️ *Viajes (Duffel):* Buscar vuelos en tiempo real y opciones de hotel\n• 📅 *Google Calendar & Gmail:* Revisar agenda y redactar correos\n• 📊 *Reportes y Leads:* Generar hojas de Excel\n\n¿En qué te ayudo hoy?`;
       } else {
-        return `Hello! I'm Eva Ferrara, your Personal AI Executive Assistant & Travel Concierge.\n\nI have your approved travel preferences on file:\n• Preferred Airlines: Iberia (Gold) & Aeroméxico (Titanium)\n• Seating: Window extra legroom (Comfort / Exit row)\n• Hotels: 4-5 Star Luxury in central areas (e.g. Salamanca)\n• Meals: Executive & Family meal preferences\n\nAre you traveling solo or with your family? For example:\n1️⃣ *"Find flights and a hotel in Madrid for my family"*\n2️⃣ *"Find flights to Madrid for just me (Solo travel)"*`;
+        return `Hello! I'm *Eva Ferrara*, your Personal AI Executive Assistant.\n\nHere is what I can help you with right now:\n• 📋 *ClickUp (MWKS):* View active tasks & create new tasks live\n• ✈️ *Travel (Duffel):* Search real flight options & hotel suggestions\n• 📅 *Google Calendar & Gmail:* Check meetings, schedule events & draft emails\n• 📊 *Reports & Leads:* Generate structured Excel sheets\n\nHow can I assist you today?`;
+      }
+    }
+
+    // 1b. Capabilities / Help Query ("what can you do", "how can you help me", "what did you do")
+    if (/(what\s+(can|do|did)\s+you|how\s+.*help|help\s+me|capabilities|qu[eé]\s+(puedes|haces|ayudas)|en\s+qu[eé]\s+me\s+ayudas|ayuda)/i.test(lower) && !/flight|vuelo|clickup|tarea|task|calendar|agenda/i.test(lower)) {
+      if (isSpanish) {
+        return `Soy *Eva Ferrara*, Asistente Ejecutiva de MWKS. Esto es lo que ya tengo conectado y puedo hacer por ti:\n\n1️⃣ *Tareas en ClickUp (En vivo):* Pídeme _"¿Qué tareas tengo?"_ o _"Crea una tarea: ..."_\n2️⃣ *Búsqueda de Vuelos (Duffel API):* Pídeme vuelos reales con fechas y destino (ej. _"Búscame vuelos de Monterrey a Madrid"_).\n3️⃣ *Google Calendar y Gmail:* Reviso tu agenda, agendo reuniones y redacto borradores (requiere autorización OAuth).\n4️⃣ *Borradores y Reportes Excel:* Redacto mensajes ejecutivos, cotizaciones y hojas de leads comerciales.\n\nDime qué necesitas y lo ejecutamos enseguida.`;
+      } else {
+        return `I'm *Eva Ferrara*, your Executive Assistant for MWKS. Here is what I have connected and can help you with right now:\n\n1️⃣ *ClickUp Tasks (Live):* Ask me _"Show my tasks"_ or _"Create a task: ..."_\n2️⃣ *Live Flight Search (Duffel API):* Ask for flights with route & dates (e.g., _"Find flights from Monterrey to Madrid"_).\n3️⃣ *Google Calendar & Gmail:* Check your schedule, book meetings, and prepare email drafts (once OAuth is authorized).\n4️⃣ *Executive Drafting & Excel Reports:* Draft emails, summaries, and export commercial real estate lead sheets.\n\nTell me what you'd like to do first!`;
       }
     }
 
@@ -638,9 +647,9 @@ class AIConciergeService {
 
     // Default conversational response
     if (isSpanish) {
-      return `Entendido. He registrado tu solicitud: *"${message}"*.\n\nPuedo organizar vuelos y hoteles tanto para ti individualmente (Solo Travel) como para tu grupo familiar, además de gestionar tu Google Calendar y cuentas de Gmail. ¿Cómo te gustaría proceder?`;
+      return `¡Claro! Soy *Eva Ferrara*. Recibí tu mensaje: _"${message}"_.\n\nPuedes pedirme que revise o cree tareas en *ClickUp*, busque *vuelos en tiempo real*, consulte tu *Google Calendar* o genere un reporte en *Excel*. ¿Qué te gustaría hacer?`;
     } else {
-      return `Understood. I have noted your request: *"${message}"*.\n\nI can coordinate flights, hotels, and itineraries for you individually (Solo Travel) or for your family group, as well as manage your Google Calendars and Gmail accounts. Would you like to proceed with Solo travel or with your family?`;
+      return `Got it! I'm *Eva Ferrara*. You can ask me directly to check or create *ClickUp tasks*, search *live flights*, check your *Google Calendar*, or prepare *drafts and reports*.\n\nWhat would you like me to help you with?`;
     }
   }
 

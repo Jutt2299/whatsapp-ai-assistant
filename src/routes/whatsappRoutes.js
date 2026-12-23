@@ -11,7 +11,7 @@ function sendSingleWhatsAppMessage(to, bodyChunk) {
   return new Promise((resolve) => {
     const accountSid = process.env.TWILIO_ACCOUNT_SID;
     const authToken = process.env.TWILIO_AUTH_TOKEN;
-    const fromNumber = process.env.TWILIO_WHATSAPP_NUMBER || 'whatsapp:+14155238886';
+    const fromNumber = process.env.TWILIO_WHATSAPP_NUMBER || 'whatsapp:+14795035523';
 
     if (!accountSid || !authToken) {
       console.error('[Twilio Outbound Error] Missing TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN');
