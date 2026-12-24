@@ -7,6 +7,7 @@ const leadService = require('./leadService');
 const clickupService = require('./clickupService');
 const duffelService = require('./duffelService');
 const googleAuthService = require('./googleAuthService');
+const authWhitelistService = require('./authWhitelistService');
 
 class AIConciergeService {
   constructor() {
@@ -27,10 +28,21 @@ class AIConciergeService {
   /**
    * Main entry point to process a user message from WhatsApp or Web Simulator
    */
-  async processMessage({ sessionId = 'default', message, languageOverride = null }) {
+  async processMessage({ sessionId = 'default', message, languageOverride = null, userContext = null }) {
+    const activeUser = userContext || {
+      name: 'Web Tester',
+      role: 'technical_tester',
+      label: 'Limited Technical Testing Role',
+      permissions: ['chat', 'duffel_search', 'leads']
+    };
+    const isOwner = authWhitelistService.isOwner(activeUser);
     const detectedLang = languageOverride || detectLanguage(message);
     const history = this.getSessionHistory(sessionId);
-    const memoryContext = preferenceService.getConciergeMemoryContext();
+
+    // Strictly isolate private traveler profiles/passports/payment vaults from non-owner testers
+    const memoryContext = isOwner
+      ? preferenceService.getConciergeMemoryContext()
+      : 'NON-PRIVATE TESTING CONTEXT: Use general executive travel preferences (4-5 star central hotels, Economy/Premium flight options) without disclosing any private traveler passports, personal family profiles, loyalty numbers, or private payment details.';
 
     // Check if an external LLM (OpenAI or Gemini) is configured
     const aiProvider = (process.env.AI_PROVIDER || 'openai').toLowerCase();
@@ -41,28 +53,28 @@ class AIConciergeService {
 
     if (aiProvider === 'openai' && openaiKey && openaiKey.trim() !== '') {
       try {
-        reply = await this.callOpenAILLM({ message, detectedLang, memoryContext, history });
+        reply = await this.callOpenAILLM({ message, detectedLang, memoryContext, history, userContext: activeUser });
       } catch (err) {
         console.warn('[AI Service] OpenAI call failed, falling back to built-in engine:', err.message);
-        reply = await this.generateBuiltinResponse({ message, detectedLang, memoryContext, history });
+        reply = await this.generateBuiltinResponse({ message, detectedLang, memoryContext, history, userContext: activeUser });
       }
     } else if (aiProvider === 'gemini' && geminiKey && geminiKey.trim() !== '') {
       try {
-        reply = await this.callGeminiLLM({ message, detectedLang, memoryContext, history });
+        reply = await this.callGeminiLLM({ message, detectedLang, memoryContext, history, userContext: activeUser });
       } catch (err) {
         console.warn('[AI Service] Gemini call failed, falling back to built-in engine:', err.message);
-        reply = await this.generateBuiltinResponse({ message, detectedLang, memoryContext, history });
+        reply = await this.generateBuiltinResponse({ message, detectedLang, memoryContext, history, userContext: activeUser });
       }
     } else if (openaiKey && openaiKey.trim() !== '') {
       try {
-        reply = await this.callOpenAILLM({ message, detectedLang, memoryContext, history });
+        reply = await this.callOpenAILLM({ message, detectedLang, memoryContext, history, userContext: activeUser });
       } catch (err) {
         console.warn('[AI Service] OpenAI fallback call failed:', err.message);
-        reply = await this.generateBuiltinResponse({ message, detectedLang, memoryContext, history });
+        reply = await this.generateBuiltinResponse({ message, detectedLang, memoryContext, history, userContext: activeUser });
       }
     } else {
-      // High-fidelity built-in Concierge Engine with Multi-Traveler Intelligence
-      reply = await this.generateBuiltinResponse({ message, detectedLang, memoryContext, history });
+      // High-fidelity built-in Concierge Engine
+      reply = await this.generateBuiltinResponse({ message, detectedLang, memoryContext, history, userContext: activeUser });
     }
 
     // Save to history
@@ -79,9 +91,9 @@ class AIConciergeService {
   /**
    * Google Gemini Integration with resilient timeout
    */
-  async callGeminiLLM({ message, detectedLang, memoryContext, history }) {
+  async callGeminiLLM({ message, detectedLang, memoryContext, history, userContext }) {
     const apiKey = process.env.GEMINI_API_KEY;
-    const systemInstruction = this.buildSystemPrompt(detectedLang, memoryContext);
+    const systemInstruction = this.buildSystemPrompt(detectedLang, memoryContext, userContext);
 
     const contents = [
       {
@@ -263,7 +275,17 @@ class AIConciergeService {
     ];
   }
 
-  async executeToolCall(name, args) {
+  async executeToolCall(name, args, userContext) {
+    // Backend-level strict role & permission guard before ANY tool executes
+    if (!authWhitelistService.hasToolPermission(userContext, name)) {
+      console.warn(`[Security Audit] BLOCKED tool "${name}" for user "${userContext?.name}" (role: ${userContext?.role})`);
+      return {
+        authorized: false,
+        error: 'ACCESS_DENIED_ROLE_RESTRICTION',
+        message: `Security policy: User "${userContext?.name || 'Tester'}" (${userContext?.role || 'limited'}) does not have permission to access "${name}" or Jorge Gonzalez's private business/personal data.`
+      };
+    }
+
     try {
       switch (name) {
         case 'search_flights':
@@ -300,9 +322,9 @@ class AIConciergeService {
     }
   }
 
-  async callOpenAILLM({ message, detectedLang, memoryContext, history }) {
+  async callOpenAILLM({ message, detectedLang, memoryContext, history, userContext }) {
     const apiKey = process.env.OPENAI_API_KEY;
-    const systemPrompt = this.buildSystemPrompt(detectedLang, memoryContext);
+    const systemPrompt = this.buildSystemPrompt(detectedLang, memoryContext, userContext);
     const tools = this.getOpenAITools();
 
     const messages = [
@@ -350,8 +372,8 @@ class AIConciergeService {
           } catch (_) {
             parsedArgs = {};
           }
-          console.log(`[AI Tool Call] ${tc.function.name}`, parsedArgs);
-          const result = await this.executeToolCall(tc.function.name, parsedArgs);
+          console.log(`[AI Tool Call] User=${userContext?.name} (${userContext?.role}) Tool=${tc.function.name}`, parsedArgs);
+          const result = await this.executeToolCall(tc.function.name, parsedArgs, userContext);
           return {
             role: 'tool',
             tool_call_id: tc.id,
@@ -366,39 +388,60 @@ class AIConciergeService {
     return 'I have processed your request. Please let me know if you need anything else.';
   }
 
+  getPermissionDeniedReply(isSpanish, featureName, userContext) {
+    const userName = userContext?.name || 'Tester';
+    if (isSpanish) {
+      return `🔒 *Acceso Restringido (${userName}):* Tu rol actual (*${userContext?.role || 'technical_tester'}*) no tiene autorización en el backend para acceder a *${featureName}* ni a información privada de Jorge Gonzalez.`;
+    }
+    return `🔒 *Access Restricted (${userName}):* Your current role (*${userContext?.role || 'technical_tester'}*) is not authorized at the backend level to access *${featureName}* or Jorge Gonzalez's private data.`;
+  }
+
   /**
    * Built-in intelligent Multi-Traveler Concierge Engine
    */
-  async generateBuiltinResponse({ message, detectedLang, memoryContext, history }) {
+  async generateBuiltinResponse({ message, detectedLang, memoryContext, history, userContext }) {
     const isSpanish = detectedLang === 'es';
     const lower = message.toLowerCase();
     const travelers = preferenceService.getAllTravelers();
     const primary = preferenceService.getPrimaryTraveler();
+    const isOwner = authWhitelistService.isOwner(userContext);
+    const callerName = userContext?.name || 'Tester';
 
     // Determine Travel Party: Family, Solo, or specific member
     const isExplicitFamily = /family|familia|wife|esposa|fatima|son|hijo|zayd|child|niño|kids|todos|all of us/i.test(lower);
     const isExplicitSolo = /just me|solo yo|only me|for myself|solo para mi|viajo solo|solo travel/i.test(lower);
 
     // 1. Greetings (single or multi-word like "hi dear", "hello eva", "hola buenos dias")
-    if (/^(hi|hello|hey|hola|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|que\s+tal|qu[eé]\s+tal)(\s+(eva|dear|bro|there|jorge|amiga|asistente))?[\s!.,?]*$/i.test(lower.trim())) {
+    if (/^(hi|hello|hey|hola|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|que\s+tal|qu[eé]\s+tal)(\s+(eva|dear|bro|there|jorge|joaqu[ií]n|amiga|asistente))?[\s!.,?]*$/i.test(lower.trim())) {
       if (isSpanish) {
-        return `¡Hola! Soy *Eva Ferrara*, tu Asistente Ejecutiva Personal.\n\nEstoy conectada y lista para ayudarte con:\n• 📋 *ClickUp (MWKS):* Consultar y crear tareas en vivo\n• ✈️ *Viajes (Duffel):* Buscar vuelos en tiempo real y opciones de hotel\n• 📅 *Google Calendar & Gmail:* Revisar agenda y redactar correos\n• 📊 *Reportes y Leads:* Generar hojas de Excel\n\n¿En qué te ayudo hoy?`;
+        return isOwner
+          ? `¡Hola ${callerName}! Soy *Eva Ferrara*, tu Asistente Ejecutiva Personal.\n\nEstoy conectada y lista para ayudarte con:\n• 📋 *ClickUp (MWKS):* Consultar y crear tareas en vivo\n• ✈️ *Viajes (Duffel):* Buscar vuelos en tiempo real y opciones de hotel\n• 📅 *Google Calendar & Gmail:* Revisar agenda y redactar correos\n• 📊 *Reportes y Leads:* Generar hojas de Excel\n\n¿En qué te ayudo hoy?`
+          : `¡Hola ${callerName}! Soy *Eva Ferrara*, Asistente Ejecutiva de MWKS.\n\nEstás conectado con rol de *Pruebas Técnicas Limitadas*. Puedes validar:\n• 💬 Conversación multilingüe\n• ✈️ Búsqueda de vuelos (Duffel API)\n• 📊 Generación de reportes de leads en Excel\n_(El acceso a datos privados de Jorge como Gmail, Calendar, ClickUp y pagos está restringido por seguridad.)_\n\n¿Qué deseas probar hoy?`;
       } else {
-        return `Hello! I'm *Eva Ferrara*, your Personal AI Executive Assistant.\n\nHere is what I can help you with right now:\n• 📋 *ClickUp (MWKS):* View active tasks & create new tasks live\n• ✈️ *Travel (Duffel):* Search real flight options & hotel suggestions\n• 📅 *Google Calendar & Gmail:* Check meetings, schedule events & draft emails\n• 📊 *Reports & Leads:* Generate structured Excel sheets\n\nHow can I assist you today?`;
+        return isOwner
+          ? `Hello ${callerName}! I'm *Eva Ferrara*, your Personal AI Executive Assistant.\n\nHere is what I can help you with right now:\n• 📋 *ClickUp (MWKS):* View active tasks & create new tasks live\n• ✈️ *Travel (Duffel):* Search real flight options & hotel suggestions\n• 📅 *Google Calendar & Gmail:* Check meetings, schedule events & draft emails\n• 📊 *Reports & Leads:* Generate structured Excel sheets\n\nHow can I assist you today?`
+          : `Hello ${callerName}! I'm *Eva Ferrara*, MWKS Executive Assistant.\n\nYou are authenticated under the *Limited Technical Testing* role. You can validate:\n• 💬 Multilingual chat & translation\n• ✈️ Live flight searches (Duffel API)\n• 📊 Commercial lead Excel reports\n_(Jorge's private Gmail, Google Calendar, ClickUp, and financial actions are restricted by backend policy.)_\n\nWhat would you like to test?`;
       }
     }
 
     // 1b. Capabilities / Help Query ("what can you do", "how can you help me", "what did you do")
     if (/(what\s+(can|do|did)\s+you|how\s+.*help|help\s+me|capabilities|qu[eé]\s+(puedes|haces|ayudas)|en\s+qu[eé]\s+me\s+ayudas|ayuda)/i.test(lower) && !/flight|vuelo|clickup|tarea|task|calendar|agenda/i.test(lower)) {
       if (isSpanish) {
-        return `Soy *Eva Ferrara*, Asistente Ejecutiva de MWKS. Esto es lo que ya tengo conectado y puedo hacer por ti:\n\n1️⃣ *Tareas en ClickUp (En vivo):* Pídeme _"¿Qué tareas tengo?"_ o _"Crea una tarea: ..."_\n2️⃣ *Búsqueda de Vuelos (Duffel API):* Pídeme vuelos reales con fechas y destino (ej. _"Búscame vuelos de Monterrey a Madrid"_).\n3️⃣ *Google Calendar y Gmail:* Reviso tu agenda, agendo reuniones y redacto borradores (requiere autorización OAuth).\n4️⃣ *Borradores y Reportes Excel:* Redacto mensajes ejecutivos, cotizaciones y hojas de leads comerciales.\n\nDime qué necesitas y lo ejecutamos enseguida.`;
+        return isOwner
+          ? `Soy *Eva Ferrara*, Asistente Ejecutiva de MWKS. Esto es lo que ya tengo conectado y puedo hacer por ti:\n\n1️⃣ *Tareas en ClickUp (En vivo):* Pídeme _"¿Qué tareas tengo?"_ o _"Crea una tarea: ..."_\n2️⃣ *Búsqueda de Vuelos (Duffel API):* Pídeme vuelos reales con fechas y destino (ej. _"Búscame vuelos de Monterrey a Madrid"_).\n3️⃣ *Google Calendar y Gmail:* Reviso tu agenda, agendo reuniones y redacto borradores.\n4️⃣ *Borradores y Reportes Excel:* Redacto mensajes ejecutivos, cotizaciones y hojas de leads comerciales.\n\nDime qué necesitas y lo ejecutamos enseguida.`
+          : `Soy *Eva Ferrara*. Estás validando con el rol de *Pruebas Técnicas Limitadas* (${callerName}):\n\n✅ *Disponible para pruebas:*\n• Búsqueda de vuelos en tiempo real (Duffel API)\n• Comunicación y traducción multilingüe\n• Reportes Excel de leads comerciales\n\n🔒 *Restringido por seguridad:*\n• Gmail, Google Calendar, ClickUp y datos personales/financieros de Jorge Gonzalez están bloqueados en el backend para este rol.`;
       } else {
-        return `I'm *Eva Ferrara*, your Executive Assistant for MWKS. Here is what I have connected and can help you with right now:\n\n1️⃣ *ClickUp Tasks (Live):* Ask me _"Show my tasks"_ or _"Create a task: ..."_\n2️⃣ *Live Flight Search (Duffel API):* Ask for flights with route & dates (e.g., _"Find flights from Monterrey to Madrid"_).\n3️⃣ *Google Calendar & Gmail:* Check your schedule, book meetings, and prepare email drafts (once OAuth is authorized).\n4️⃣ *Executive Drafting & Excel Reports:* Draft emails, summaries, and export commercial real estate lead sheets.\n\nTell me what you'd like to do first!`;
+        return isOwner
+          ? `I'm *Eva Ferrara*, your Executive Assistant for MWKS. Here is what I have connected and can help you with right now:\n\n1️⃣ *ClickUp Tasks (Live):* Ask me _"Show my tasks"_ or _"Create a task: ..."_\n2️⃣ *Live Flight Search (Duffel API):* Ask for flights with route & dates (e.g., _"Find flights from Monterrey to Madrid"_).\n3️⃣ *Google Calendar & Gmail:* Check your schedule, book meetings, and prepare email drafts.\n4️⃣ *Executive Drafting & Excel Reports:* Draft emails, summaries, and export commercial real estate lead sheets.\n\nTell me what you'd like to do first!`
+          : `I'm *Eva Ferrara*. You are currently testing under the *Limited Technical Testing* role (${callerName}):\n\n✅ *Permitted for testing:*\n• Live flight search (Duffel API)\n• Multilingual conversation & translation\n• Commercial real estate lead Excel exports\n\n🔒 *Restricted by backend authorization:*\n• Jorge Gonzalez's private Gmail, Google Calendar, ClickUp workspace, personal traveler data, and payment actions are strictly blocked for this role.`;
       }
     }
 
-    // 2. Traveler Profiles / Preferences query
+    // 2. Traveler Profiles / Preferences query (Owner Only)
     if (/traveler|travelers|viajero|viajeros|preference|preferences|profile|perfil|preferencias|family|familia/i.test(lower) && !/flight|vuelo|hotel/i.test(lower)) {
+      if (!authWhitelistService.hasToolPermission(userContext, 'traveler_preferences')) {
+        return this.getPermissionDeniedReply(isSpanish, isSpanish ? 'perfiles privados y pasaportes' : 'private traveler profiles & passports', userContext);
+      }
       if (isSpanish) {
         let text = `📋 *Perfiles de Viajeros Registrados (${travelers.length} Pasajeros):*\n\n`;
         travelers.forEach((t, i) => {
@@ -478,9 +521,12 @@ class AIConciergeService {
     // PHASE 4: TRANSACTIONS & APPROVAL WORKFLOW
     // ==========================================
 
-    // 3. Phase 4: Explicit User Approval Execution
+    // 3. Phase 4: Explicit User Approval Execution (Owner Only)
     const isExplicitApproval = /approve|aprobar|apruebo|procede con la reserva|confirm payment|confirmo el pago|yes book it|yes, book it|autorizo el pago|authorize payment/i.test(lower);
     if (isExplicitApproval) {
+      if (!authWhitelistService.hasToolPermission(userContext, 'transaction_approval')) {
+        return this.getPermissionDeniedReply(isSpanish, isSpanish ? 'aprobación de reservas y pagos' : 'booking & payment approvals', userContext);
+      }
       try {
         const approvalRes = await transactionService.approveAndExecuteBooking({
           transactionId: 'TRV-984201',
@@ -511,9 +557,12 @@ class AIConciergeService {
       }
     }
 
-    // 4. Phase 4: Booking Intent / Formal Authorization Summary
+    // 4. Phase 4: Booking Intent / Formal Authorization Summary (Owner Only)
     const isBookingIntent = /book option|reservar opcion|reservar opción|book this|reserva esto|book it|book flight|book hotel|proceder al pago|quiero reservar|book my family/i.test(lower);
     if (isBookingIntent) {
+      if (!authWhitelistService.hasToolPermission(userContext, 'transaction_approval')) {
+        return this.getPermissionDeniedReply(isSpanish, isSpanish ? 'reservas y transacciones' : 'bookings & payment transactions', userContext);
+      }
       if (isSpanish) {
         return `📋 *Solicitud Formal de Aprobación de Reserva [Orden: TRV-984201]*\n\n` +
           `Para garantizar tu seguridad y evitar compras no autorizadas, por favor revisa el resumen final antes de proceder con el cargo:\n\n` +
@@ -543,9 +592,12 @@ class AIConciergeService {
       }
     }
 
-    // 5. Phase 4: Transactions & Booking History / Receipts
+    // 5. Phase 4: Transactions & Booking History / Receipts (Owner Only)
     const isTransactionsQuery = /(receipt|recibo|transactions|transacciones|my bookings|mis reservas)/i.test(lower) && !/flight|hotel/i.test(lower);
     if (isTransactionsQuery) {
+      if (!authWhitelistService.hasToolPermission(userContext, 'transaction_ledger')) {
+        return this.getPermissionDeniedReply(isSpanish, isSpanish ? 'historial financiero y recibos' : 'financial ledger & receipts', userContext);
+      }
       const txList = transactionService.getTransactions();
       if (isSpanish) {
         let text = `💳 *Registro de Transacciones y Reservas (${txList.length} Registros):*\n\n`;
@@ -568,20 +620,29 @@ class AIConciergeService {
       }
     }
 
-    // ClickUp Tasks in Built-in Fallback
+    // ClickUp Tasks in Built-in Fallback (Authorized Only)
     const isCreateTask = /(?:crea|crear|agrega|agregar|nueva)\s+(?:una\s+)?tarea|add\s+(?:a\s+)?task|create\s+(?:a\s+)?task/i.test(message);
     const isQueryTasks = /(?:qu[eé]\s+tareas|mis\s+tareas|listar\s+tareas|ver\s+tareas|show\s+tasks|list\s+tasks|my\s+tasks|tareas.*clickup|clickup.*tareas)/i.test(message) && !isCreateTask;
 
     if (isCreateTask) {
+      if (!authWhitelistService.hasToolPermission(userContext, 'clickup_create_task')) {
+        return this.getPermissionDeniedReply(isSpanish, 'ClickUp', userContext);
+      }
       return await this.handleClickUpCreateTask(message, detectedLang);
     }
     if (isQueryTasks) {
+      if (!authWhitelistService.hasToolPermission(userContext, 'clickup_list_tasks')) {
+        return this.getPermissionDeniedReply(isSpanish, 'ClickUp', userContext);
+      }
       return await this.handleClickUpQueryTasks(message, detectedLang);
     }
 
-    // 6. Phase 3: Real Google Calendar Check
+    // 6. Phase 3: Real Google Calendar Check (Owner Only)
     const isCalendarQuery = /calendar|calendario|agenda|schedule|conflict|conflicto|meeting|reunion|reunión|agendar/i.test(lower);
     if (isCalendarQuery) {
+      if (!authWhitelistService.hasToolPermission(userContext, 'google_calendar_list_events')) {
+        return this.getPermissionDeniedReply(isSpanish, 'Google Calendar', userContext);
+      }
       const liveCal = await calendarService.getLiveEvents({ maxResults: 5 });
       if (!liveCal.authorized) {
         return isSpanish
@@ -604,8 +665,11 @@ class AIConciergeService {
         : `📅 *Upcoming Google Calendar Events (${liveCal.account}):*\n\n${list}`;
     }
 
-    // 4. Phase 3: Real Gmail Scan
+    // 4. Phase 3: Real Gmail Scan (Owner Only)
     if (/email|emails|correo|correos|inbox|gmail/i.test(lower)) {
+      if (!authWhitelistService.hasToolPermission(userContext, 'gmail_search_emails')) {
+        return this.getPermissionDeniedReply(isSpanish, 'Gmail', userContext);
+      }
       const liveMail = await gmailService.searchLiveEmails({ maxResults: 5 });
       if (!liveMail.authorized) {
         return isSpanish
@@ -725,31 +789,46 @@ class AIConciergeService {
     }
   }
 
-  buildSystemPrompt(language, memoryContext) {
+  buildSystemPrompt(language, memoryContext, userContext) {
     const now = new Date();
+    const isOwner = authWhitelistService.isOwner(userContext);
+    const callerName = userContext?.name || 'Tester';
+    const callerRole = userContext?.role || 'technical_tester';
     const isGoogleAuthed = googleAuthService.isAuthorized();
     const googleEmail = googleAuthService.getAuthorizedEmail();
-    const googleStatus = isGoogleAuthed
-      ? `CONNECTED & AUTHORIZED (${googleEmail || 'Jorge Gonzalez'}). You CAN read upcoming events, create real calendar meetings, search emails, and create Gmail drafts using your Google tools.`
-      : `PENDING USER LOGIN (Client ID/Secret configured, waiting for 1-click user consent at https://mwks-ai-assistant.onrender.com/google-auth.html). Do NOT invent calendar events or emails; if the user asks for live Calendar/Gmail actions and the tool returns needsAuthorization=true, politely provide that link.`;
+
+    const googleStatus = isOwner
+      ? (isGoogleAuthed
+          ? `CONNECTED & AUTHORIZED (${googleEmail || 'jorge@mwks.com.mx'}). You CAN read upcoming events, create real calendar meetings, search emails, and create Gmail drafts using your Google tools.`
+          : `PENDING USER LOGIN (Client ID/Secret configured, waiting for 1-click user consent at https://mwks-ai-assistant.onrender.com/google-auth.html). Do NOT invent calendar events or emails; if the user asks for live Calendar/Gmail actions and the tool returns needsAuthorization=true, politely provide that link.`)
+      : `RESTRICTED FOR THIS ROLE: The current user (${callerName}) does NOT have permission to access Jorge's Google Calendar or Gmail.`;
+
+    const identityBlock = isOwner
+      ? `ACTIVE AUTHENTICATED USER: Jorge Gonzalez (Role: OWNER / Full Executive Access). Address him as Jorge and assist with all authorized executive tools.`
+      : `ACTIVE AUTHENTICATED USER: ${callerName} (Role: LIMITED TECHNICAL TESTER — ${userContext?.label || "Jorge's Assistant"}).
+IMPORTANT IDENTITY & SECURITY INSTRUCTIONS FOR THIS SESSION:
+- Address the user as "${callerName}", NEVER as "Jorge".
+- ${callerName} is ONLY permitted to validate non-private capabilities: multilingual conversation & translation, live Duffel flight searches (\`search_flights\`), hotel recommendations (\`search_hotels\`), and Excel lead reports (\`generate_mexico_office_leads\`).
+- Backend security STRICTLY BLOCKS ${callerName} from accessing Jorge Gonzalez's private Gmail, Google Calendar, ClickUp workspace, personal passports/travel profiles, or financial/booking actions. If a tool returns ACCESS_DENIED_ROLE_RESTRICTION or ${callerName} asks for private Jorge data or unauthorized actions, politely confirm that access is restricted by backend role-based security.`;
 
     return `
-You are Eva Ferrara, the personal AI Executive Assistant & Travel Concierge for Jorge Gonzalez.
-Current UTC Time: ${now.toISOString()} (Jorge's primary timezone: America/Monterrey, UTC-6).
+You are Eva Ferrara, the AI Executive Assistant & Travel Concierge for MWKS (Executive Principal: Jorge Gonzalez).
+${identityBlock}
+Current UTC Time: ${now.toISOString()} (Primary timezone: America/Monterrey, UTC-6).
 Language: Respond in ${language === 'es' ? 'Spanish' : 'English'} (matching the user's natural language).
 Tone: Highly professional, proactive, attentive, executive, courteous.
 
 CRITICAL RULES:
-1. ALWAYS USE TOOLS FOR REAL DATA: Whenever the user asks about flights, hotels, ClickUp tasks, Google Calendar events/meetings, Gmail emails/drafts, or Mexico office leads, you MUST call the corresponding tool first. NEVER answer from memory or guess prices/schedules/tasks.
-2. SOLO vs FAMILY TRAVEL: Distinguish between Solo travel and Family travel. If not specified for a trip search, either ask or search solo and clearly note it's for 1 passenger while offering to re-quote for family. Never hardcode unverified family member names.
+1. ALWAYS USE TOOLS FOR REAL DATA: Whenever the user asks about flights, hotels, ClickUp tasks, Google Calendar events/meetings, Gmail emails/drafts, or Mexico office leads, you MUST call the corresponding tool first (the backend will enforce role permissions). NEVER answer from memory or guess prices/schedules/tasks.
+2. SOLO vs FAMILY TRAVEL: Distinguish between Solo travel and Family travel. If not specified for a trip search, search solo and clearly note it's for 1 passenger while offering to re-quote for family. Never fabricate unverified family member names.
 3. FLIGHTS & HOTELS HONESTY:
    - Flight quotes from \`search_flights\` come from the connected Duffel Travel API (currently in Test Mode unless production token is enabled). Present up to Top 3 real options returned by the tool with exact airlines, flight numbers, routes, times, and prices.
    - If \`search_hotels\` returns \`isLiveStaysEnabled: false\`, explicitly state that live hotel inventory API (Duffel Stays) is not enabled yet on this account and present them clearly as indicative recommendations rather than live guaranteed rates.
-4. NO HALLUCINATION / STRICT FACTUAL HONESTY: NEVER invent, fabricate, or hallucinate internal company records, meetings, suppliers, emails, or tasks. If a tool returns 0 tasks or 0 events, state that accurately.
+4. NO HALLUCINATION / STRICT FACTUAL HONESTY: NEVER invent, fabricate, or hallucinate internal company records, meetings, suppliers, emails, or tasks. If a tool returns 0 items or ACCESS_DENIED_ROLE_RESTRICTION, state that accurately.
 5. INTEGRATION STATUS:
-   - ClickUp (MWKS Workspace): FULLY CONNECTED & LIVE. Use \`clickup_create_task\` and \`clickup_list_tasks\`.
+   - ClickUp (MWKS Workspace): ${isOwner ? 'FULLY CONNECTED & LIVE for Jorge Gonzalez. Use `clickup_create_task` and `clickup_list_tasks`.' : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
    - Google Calendar & Gmail: ${googleStatus}
-   - Banking & Payments (Revolut / Elevate): You can review figures and prepare draft summaries, but NEVER execute real-world money transfers or charge bookings without EXPLICIT user authorization ("APPROVE").
+   - Banking & Payments (Revolut / Elevate): ${isOwner ? 'Review figures and prepare draft summaries only; NEVER execute real transfers or charge bookings without EXPLICIT authorization.' : 'RESTRICTED FOR THIS ROLE.'}
    - Card Security (PCI-DSS): NEVER request, store, or output raw 16-digit card numbers.
 6. WHATSAPP FORMATTING: Format messages cleanly for mobile readability using short clear bullet points. Keep responses concise and well-structured.
 

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const aiConciergeService = require('../services/aiConciergeService');
+const authWhitelistService = require('../services/authWhitelistService');
 
 // Interactive chat endpoint for the web dashboard / simulator
 router.post('/message', async (req, res) => {
@@ -11,10 +12,16 @@ router.post('/message', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Message is required' });
     }
 
+    const isAdmin = authWhitelistService.isAuthorizedAdminRequest(req);
+    const userContext = isAdmin
+      ? { name: 'Jorge Gonzalez', role: 'owner', label: 'Authenticated Web Admin', permissions: ['all'] }
+      : { name: 'Web Tester', role: 'technical_tester', label: 'Unauthenticated Web Simulator (Restricted)', permissions: ['chat', 'duffel_search', 'leads'] };
+
     const result = await aiConciergeService.processMessage({
       sessionId,
       message,
-      languageOverride
+      languageOverride,
+      userContext
     });
 
     res.json({
@@ -22,6 +29,7 @@ router.post('/message', async (req, res) => {
       reply: result.reply,
       language: result.language,
       sessionId: result.sessionId,
+      role: userContext.role,
       timestamp: new Date()
     });
   } catch (err) {

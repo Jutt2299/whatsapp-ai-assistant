@@ -3,6 +3,7 @@ const router = express.Router();
 const https = require('https');
 const querystring = require('querystring');
 const aiConciergeService = require('../services/aiConciergeService');
+const authWhitelistService = require('../services/authWhitelistService');
 
 /**
  * Send a single WhatsApp message via Twilio REST API
@@ -124,11 +125,25 @@ router.post('/webhook', async (req, res) => {
   res.set('Content-Type', 'text/xml');
   res.status(200).send('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
 
-  // Process through AI Concierge and deliver reply asynchronously
+  // Strict Backend Phone-Number Whitelist Enforcement
+  const auth = authWhitelistService.authorizeUser(fromNumber);
+  if (!auth.authorized) {
+    console.warn(`[Security Audit] BLOCKED unauthorized WhatsApp number: ${auth.phone || fromNumber} (Profile: ${profileName})`);
+    await sendWhatsAppMessage(
+      fromNumber,
+      `🔒 *Acceso Restringido / Access Denied*\n\nEste asistente ejecutivo es privado para usuarios autorizados de MWKS. Tu número (${auth.phone || 'no verificado'}) no está autorizado para acceder a información o ejecutar acciones.`
+    );
+    return;
+  }
+
+  console.log(`[Security Audit] Verified sender: ${auth.user.name} (${auth.phone}) | Role: ${auth.user.role}`);
+
+  // Process through AI Concierge with authenticated user context & permissions
   try {
     const result = await aiConciergeService.processMessage({
-      sessionId: fromNumber,
-      message: messageBody
+      sessionId: auth.phone,
+      message: messageBody,
+      userContext: auth.user
     });
 
     if (result && result.reply) {

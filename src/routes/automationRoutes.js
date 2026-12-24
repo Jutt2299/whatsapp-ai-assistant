@@ -3,6 +3,8 @@ const router = express.Router();
 const gmailService = require('../services/gmailService');
 const calendarService = require('../services/calendarService');
 const googleAuthService = require('../services/googleAuthService');
+const authWhitelistService = require('../services/authWhitelistService');
+const requireOwner = authWhitelistService.requireOwnerApiMiddleware();
 
 /**
  * Phase 3 Routes: Personal Automation (3 Gmail Accounts + Google Calendars)
@@ -19,7 +21,7 @@ router.get('/accounts', (req, res) => {
 });
 
 // 2. Search / List emails across the 3 accounts
-router.get('/emails', async (req, res) => {
+router.get('/emails', requireOwner, async (req, res) => {
   try {
     const { accountId, query, category } = req.query;
     const emails = await gmailService.searchEmails({ accountId, query, category });
@@ -30,7 +32,7 @@ router.get('/emails', async (req, res) => {
 });
 
 // 3. Scan all 3 inboxes for travel bookings, PNRs, and e-tickets
-router.post('/emails/scan', async (req, res) => {
+router.post('/emails/scan', requireOwner, async (req, res) => {
   try {
     const scanReport = await gmailService.scanForTravelItineraries();
     res.json({ success: true, report: scanReport });
@@ -40,7 +42,7 @@ router.post('/emails/scan', async (req, res) => {
 });
 
 // 4. Draft an authorized email
-router.post('/emails/draft', async (req, res) => {
+router.post('/emails/draft', requireOwner, async (req, res) => {
   try {
     const { to, subject, body, accountId } = req.body;
     const draft = await gmailService.draftTravelEmail({ to, subject, body, accountId });
@@ -53,6 +55,9 @@ router.post('/emails/draft', async (req, res) => {
 // 5. Get Google Calendar Events
 router.get('/calendar/events', async (req, res) => {
   try {
+    if (!authWhitelistService.isAuthorizedAdminRequest(req)) {
+      return res.json({ success: true, authorized: false, restricted: true, calendars: [], events: [] });
+    }
     const calendars = calendarService.getCalendars();
     if (googleAuthService.isAuthorized()) {
       const live = await calendarService.getLiveEvents({ maxResults: 15 });
@@ -68,7 +73,7 @@ router.get('/calendar/events', async (req, res) => {
 });
 
 // 6. Check Travel Conflicts
-router.post('/calendar/check-conflicts', async (req, res) => {
+router.post('/calendar/check-conflicts', requireOwner, async (req, res) => {
   try {
     const { startDate, endDate } = req.body;
     const conflictResult = await calendarService.checkTravelConflicts({ 
@@ -82,7 +87,7 @@ router.post('/calendar/check-conflicts', async (req, res) => {
 });
 
 // 7. Schedule Confirmed Travel Itinerary
-router.post('/calendar/schedule', async (req, res) => {
+router.post('/calendar/schedule', requireOwner, async (req, res) => {
   try {
     const { flightDetails, hotelDetails, calendarId } = req.body;
     const result = await calendarService.scheduleTravelItinerary({ flightDetails, hotelDetails, calendarId });

@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const transactionService = require('../services/transactionService');
+const authWhitelistService = require('../services/authWhitelistService');
+const requireOwner = authWhitelistService.requireOwnerApiMiddleware();
 
 /**
  * Phase 4 Routes: Transactions, Approvals & Tokenized Payments
@@ -28,7 +30,7 @@ router.get('/payment-methods', (req, res) => {
 });
 
 // 3. Create a new booking draft
-router.post('/create-draft', (req, res) => {
+router.post('/create-draft', requireOwner, (req, res) => {
   try {
     const { flight, hotel, travelParty, paymentMethodId } = req.body;
     const tx = transactionService.createBookingDraft({ flight, hotel, travelParty, paymentMethodId });
@@ -39,7 +41,7 @@ router.post('/create-draft', (req, res) => {
 });
 
 // 4. Explicit user approval & tokenized checkout execution
-router.post('/approve', async (req, res) => {
+router.post('/approve', requireOwner, async (req, res) => {
   try {
     const { transactionId, channel = 'Web Dashboard', approvedBy = 'Ahmed Zainul' } = req.body;
     if (!transactionId) {
