@@ -177,7 +177,7 @@ router.get('/oauth2callback', async (req, res) => {
       console.warn('[Google OAuth] Could not fetch userinfo:', e.message);
     }
 
-    googleAuthService.saveTokens(tokenData, userEmail);
+    await googleAuthService.saveTokens(tokenData, userEmail);
     console.log(`[Google OAuth] Successfully retrieved and saved tokens for ${userEmail}`);
 
     res.send(`
