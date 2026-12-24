@@ -6,15 +6,16 @@
 
 class ClickUpService {
   constructor() {
-    this.token = process.env.CLICKUP_API_TOKEN || 'pk_198259580_A7FZZ456GHAXTWG6LG5ZF5IXFQPI9719';
+    this.token = process.env.CLICKUP_API_TOKEN || '';
     this.teamId = process.env.CLICKUP_TEAM_ID || '90141014030';
     this.defaultListId = process.env.CLICKUP_DEFAULT_LIST_ID || '901414613127';
     this.baseUrl = 'https://api.clickup.com/api/v2';
   }
 
   getHeaders() {
+    const activeToken = process.env.CLICKUP_API_TOKEN || this.token;
     return {
-      'Authorization': this.token,
+      'Authorization': activeToken,
       'Content-Type': 'application/json'
     };
   }
