@@ -247,11 +247,10 @@ If you have obtained the needed answer or the callee is wrapping up, politely sa
       const apiKey = process.env.OPENAI_API_KEY;
       if (!apiKey) return;
 
-      const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-4o-realtime-preview';
+      const model = process.env.OPENAI_REALTIME_MODEL || 'gpt-realtime';
       openaiWs = new WebSocket(`wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`, {
         headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'OpenAI-Beta': 'realtime=v1'
+          'Authorization': `Bearer ${apiKey}`
         }
       });
 
@@ -266,14 +265,21 @@ Keep responses concise and conversational. Never share private financial/passwor
         openaiWs.send(JSON.stringify({
           type: 'session.update',
           session: {
-            turn_detection: { type: 'server_vad' },
-            input_audio_format: 'g711_ulaw',
-            output_audio_format: 'g711_ulaw',
-            voice: 'alloy',
-            instructions,
-            modalities: ['text', 'audio'],
-            input_audio_transcription: { model: 'whisper-1' },
-            temperature: 0.6
+            type: 'realtime',
+            model,
+            output_modalities: ['audio'],
+            audio: {
+              input: {
+                format: { type: 'audio/pcmu' },
+                turn_detection: { type: 'server_vad' },
+                transcription: { model: 'whisper-1' }
+              },
+              output: {
+                format: { type: 'audio/pcmu' },
+                voice: 'alloy'
+              }
+            },
+            instructions
           }
         }));
 
@@ -296,16 +302,18 @@ Keep responses concise and conversational. Never share private financial/passwor
       openaiWs.on('message', (rawData) => {
         try {
           const event = JSON.parse(rawData.toString());
-          if (event.type === 'response.audio.delta' && event.delta && streamSid) {
+          if ((event.type === 'response.output_audio.delta' || event.type === 'response.audio.delta') && event.delta && streamSid) {
             twilioWs.send(JSON.stringify({
               event: 'media',
               streamSid,
               media: { payload: event.delta }
             }));
-          } else if (event.type === 'response.audio_transcript.done' && event.transcript && record) {
+          } else if ((event.type === 'response.output_audio_transcript.done' || event.type === 'response.audio_transcript.done') && event.transcript && record) {
             record.transcript.push({ speaker: 'Eva Ferrara', text: event.transcript, at: new Date().toISOString() });
           } else if (event.type === 'conversation.item.input_audio_transcription.completed' && event.transcript && record) {
             record.transcript.push({ speaker: record.contactName || 'Caller', text: event.transcript, at: new Date().toISOString() });
+          } else if (event.type === 'error') {
+            console.error('[Voice Realtime Error]', JSON.stringify(event.error));
           }
         } catch (err) {
           console.warn('[Voice Realtime] Parse warning:', err.message);
