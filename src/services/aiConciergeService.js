@@ -405,11 +405,17 @@ class AIConciergeService {
         case 'generate_mexico_office_leads':
           return leadService.generateOfficeConstructionLeads();
         case 'make_phone_call':
-          return await voiceCallService.initiateOutboundCall(args || {});
+          return await voiceCallService.initiateOutboundCall({
+            ...(args || {}),
+            notifyWhatsApp: userContext?.phone || process.env.OWNER_WHATSAPP_NUMBER || '+5218181614165'
+          });
         case 'get_recent_calls':
           return { success: true, calls: voiceCallService.getRecentCalls(args?.limit || 5) };
         case 'join_google_meet':
-          return await meetingBotService.joinGoogleMeet(args || {});
+          return await meetingBotService.joinGoogleMeet({
+            ...(args || {}),
+            autoSummarizeToWhatsApp: userContext?.phone || process.env.OWNER_WHATSAPP_NUMBER || '+5218181614165'
+          });
         case 'speak_in_meeting':
           return await meetingBotService.speakInMeeting(args || {});
         case 'get_meeting_notes':
