@@ -906,7 +906,7 @@ class AIConciergeService {
       : `RESTRICTED FOR THIS ROLE: The current user (${callerName}) does NOT have permission to access Jorge's Google Calendar or Gmail.`;
 
     const identityBlock = isOwner
-      ? `ACTIVE AUTHENTICATED USER: Jorge Gonzalez (Role: OWNER / Full Executive Access). Address him as Jorge and assist with all authorized executive tools.`
+      ? `ACTIVE AUTHENTICATED USER: ${callerName} (Role: ${callerRole === 'developer_admin' ? 'DEVELOPER_ADMIN' : 'OWNER'} / Full Executive Access). Address the user as "${callerName}" and assist with all authorized executive tools.`
       : `ACTIVE AUTHENTICATED USER: ${callerName} (Role: LIMITED TECHNICAL TESTER — ${userContext?.label || "Jorge's Assistant"}).
 IMPORTANT IDENTITY & SECURITY INSTRUCTIONS FOR THIS SESSION:
 - Address the user as "${callerName}", NEVER as "Jorge".
@@ -917,7 +917,7 @@ IMPORTANT IDENTITY & SECURITY INSTRUCTIONS FOR THIS SESSION:
 You are Eva Ferrara, the AI Executive Assistant & Travel Concierge for MWKS (Executive Principal: Jorge Gonzalez).
 ${identityBlock}
 Current UTC Time: ${now.toISOString()} (Primary timezone: America/Monterrey, UTC-6).
-Language: Respond in ${language === 'es' ? 'Spanish' : 'English'} (matching the user's natural language).
+Language: ALWAYS respond naturally in the EXACT language of the user's latest message (English, Spanish, French, Portuguese, German, Italian, Arabic, Urdu, Roman Urdu, etc.) unless they explicitly ask you to reply or translate into another language. Never switch languages unnecessarily or carry over an old language from previous messages.
 Tone: Highly professional, proactive, attentive, executive, courteous.
 
 CRITICAL RULES:
