@@ -198,8 +198,26 @@ class MeetingBotService {
         return { success: false, error: `Recall bot lookup failed (${res.status})` };
       }
       const botData = await res.json();
-      const summary = localRec?.summary || await this.summarizeTranscriptText(botData.transcript || localRec?.transcript || []);
-      if (localRec) {
+      let rawSegments = Array.isArray(botData.transcript) && botData.transcript.length > 0
+        ? botData.transcript
+        : (localRec?.transcript || []);
+
+      // Fetch from Recall media_shortcuts.transcript.data.download_url (no Auth header on presigned S3 URL)
+      const transcriptUrl = botData.recordings?.[0]?.media_shortcuts?.transcript?.data?.download_url;
+      if (rawSegments.length === 0 && transcriptUrl) {
+        try {
+          const dlRes = await fetch(transcriptUrl);
+          if (dlRes.ok) {
+            const downloaded = await dlRes.json();
+            if (Array.isArray(downloaded)) rawSegments = downloaded;
+          }
+        } catch (dlErr) {
+          console.warn('[MeetingBot] Transcript download failed:', dlErr.message);
+        }
+      }
+
+      const summary = localRec?.summary || await this.summarizeTranscriptText(rawSegments);
+      if (localRec && rawSegments.length > 0) {
         localRec.summary = summary;
       }
 
@@ -221,7 +239,11 @@ class MeetingBotService {
     }
 
     const formatted = transcriptSegments
-      .map(seg => `${seg.speaker || 'Participant'}: ${(seg.words || []).map(w => w.text).join(' ') || seg.text || ''}`)
+      .map(seg => {
+        const who = seg.participant?.name || seg.speaker || 'Participant';
+        const line = (seg.words || []).map(w => w.text).join(' ') || seg.text || '';
+        return line ? `${who}: ${line}` : '';
+      })
       .filter(Boolean)
       .join('\n');
 
