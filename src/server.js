@@ -1,7 +1,9 @@
 require('dotenv').config();
+const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const WebSocket = require('ws');
 
 const whatsappRoutes = require('./routes/whatsappRoutes');
 const preferenceRoutes = require('./routes/preferenceRoutes');
@@ -13,14 +15,25 @@ const driveRoutes = require('./routes/driveRoutes');
 const financeRoutes = require('./routes/financeRoutes');
 const vendorRoutes = require('./routes/vendorRoutes');
 const leadRoutes = require('./routes/leadRoutes');
+const voiceRoutes = require('./routes/voiceRoutes');
+const meetingRoutes = require('./routes/meetingRoutes');
+const voiceCallService = require('./services/voiceCallService');
 
 const app = express();
+const server = http.createServer(app);
 const PORT = process.env.PORT || 3000;
+
+// WebSocket server for Twilio Voice Media Streams <-> OpenAI Realtime API
+const wss = new WebSocket.Server({ server, path: '/api/voice/media-stream' });
+wss.on('connection', (ws) => {
+  console.log('[Voice MediaStream] Twilio audio stream connected.');
+  voiceCallService.handleMediaStreamConnection(ws);
+});
 
 // Middleware
 app.use(cors());
 app.use(express.json());
-app.use(express.urlencoded({ extended: true })); // Required for Twilio WhatsApp Webhooks
+app.use(express.urlencoded({ extended: true })); // Required for Twilio Webhooks
 
 // Serve static frontend dashboard & simulator
 app.use(express.static(path.join(__dirname, '../public')));
@@ -36,23 +49,26 @@ app.use('/api/drive', driveRoutes);
 app.use('/api/finance', financeRoutes);
 app.use('/api/vendors', vendorRoutes);
 app.use('/api/leads', leadRoutes);
+app.use('/api/voice', voiceRoutes);
+app.use('/api/meetings', meetingRoutes);
 
 // System Health Check
 app.get('/health', (req, res) => {
   res.json({
     status: 'online',
-    phase: 'Phases 1–7 Active (AI Concierge + WhatsApp + Duffel Travel + 3 Gmails/Calendars + Tokenized Booking + Drive & Invoices + Financial Analysis + Vendor Quotes & RFPs)',
+    phase: 'Phases 1–10 Active (WhatsApp + Duffel + ClickUp + Google Calendar/Gmail + AI Voice Calls + Google Meet Bot)',
     timestamp: new Date(),
     aiProvider: process.env.AI_PROVIDER || 'built-in'
   });
 });
 
-app.listen(PORT, () => {
+server.listen(PORT, () => {
   console.log(`\n======================================================`);
-  console.log(`🚀 AI Executive Concierge (Phases 1–7) is LIVE!`);
+  console.log(`🚀 Eva Ferrara AI Executive Concierge is LIVE!`);
   console.log(`📍 Web Simulator & Dashboard: http://localhost:${PORT}`);
   console.log(`📱 Twilio WhatsApp Webhook:    http://localhost:${PORT}/api/whatsapp/webhook`);
+  console.log(`📞 Twilio Voice Webhook:       http://localhost:${PORT}/api/voice/incoming`);
+  console.log(`🎥 Google Meet Bot Webhook:    http://localhost:${PORT}/api/meetings/webhook`);
   console.log(`⚙️  Active AI Engine:          ${process.env.OPENAI_API_KEY ? 'OpenAI GPT-4o' : (process.env.GEMINI_API_KEY ? 'Google Gemini' : 'Built-in Concierge Engine')}`);
   console.log(`======================================================\n`);
 });
-[]

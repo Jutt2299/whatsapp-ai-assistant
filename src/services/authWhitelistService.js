@@ -17,7 +17,7 @@ const DEFAULT_AUTHORIZED_USERS = [
     name: 'Joaquín',
     role: 'technical_tester',
     label: "Jorge's Personal Assistant — Limited Technical Testing Role",
-    permissions: ['chat', 'duffel_search', 'leads']
+    permissions: ['chat', 'duffel_search', 'leads', 'web_search']
   }
 ];
 
@@ -123,12 +123,18 @@ class AuthWhitelistService {
       search_flights: 'duffel_search',
       search_hotels: 'duffel_search',
       generate_mexico_office_leads: 'leads',
+      web_search: 'web_search',
       clickup_create_task: 'clickup',
       clickup_list_tasks: 'clickup',
       google_calendar_list_events: 'calendar',
       google_calendar_create_event: 'calendar',
       gmail_search_emails: 'gmail_read',
       gmail_create_draft: 'gmail_draft',
+      make_phone_call: 'voice_calls',
+      get_recent_calls: 'voice_calls',
+      join_google_meet: 'meetings',
+      speak_in_meeting: 'meetings',
+      get_meeting_notes: 'meetings',
       traveler_preferences: 'private_preferences',
       transaction_approval: 'transactions',
       transaction_ledger: 'transactions'

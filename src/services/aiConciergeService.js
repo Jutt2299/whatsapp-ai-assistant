@@ -8,6 +8,9 @@ const clickupService = require('./clickupService');
 const duffelService = require('./duffelService');
 const googleAuthService = require('./googleAuthService');
 const authWhitelistService = require('./authWhitelistService');
+const voiceCallService = require('./voiceCallService');
+const meetingBotService = require('./meetingBotService');
+const webSearchService = require('./webSearchService');
 
 class AIConciergeService {
   constructor() {
@@ -271,6 +274,93 @@ class AIConciergeService {
             properties: {}
           }
         }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'make_phone_call',
+          description: 'Place a real outbound AI voice phone call using Twilio Voice + OpenAI Realtime to a vendor, airline, hotel, or contact, and send summary back to WhatsApp.',
+          parameters: {
+            type: 'object',
+            properties: {
+              toNumber: { type: 'string', description: 'Destination phone number in E.164 format e.g. +528112345678 or +1...' },
+              contactName: { type: 'string', description: 'Name of person or business being called' },
+              purpose: { type: 'string', description: 'Clear instruction for what Eva should ask or communicate during the phone call' },
+              language: { type: 'string', enum: ['es', 'en'], description: 'Spoken language for the phone call' }
+            },
+            required: ['toNumber', 'purpose']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'get_recent_calls',
+          description: 'Check logs, status, and AI summaries of recent phone calls made or received by Eva.',
+          parameters: {
+            type: 'object',
+            properties: {
+              limit: { type: 'number', description: 'Max number of recent calls to retrieve (default 5)' }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'join_google_meet',
+          description: 'Send Eva Ferrara meeting bot into a live Google Meet video call to listen, take notes, and summarize key points & action items.',
+          parameters: {
+            type: 'object',
+            properties: {
+              meetingUrl: { type: 'string', description: 'Google Meet URL e.g. https://meet.google.com/abc-defg-hij' },
+              introMessage: { type: 'string', description: 'Optional spoken introduction when Eva joins the meeting' }
+            },
+            required: ['meetingUrl']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'speak_in_meeting',
+          description: 'Make Eva speak a question or message aloud inside an active Google Meet call she already joined.',
+          parameters: {
+            type: 'object',
+            properties: {
+              botId: { type: 'string', description: 'Bot ID returned by join_google_meet' },
+              text: { type: 'string', description: 'What Eva should say aloud in the meeting' }
+            },
+            required: ['botId', 'text']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'get_meeting_notes',
+          description: 'Retrieve transcript summary and action items from a joined Google Meet call.',
+          parameters: {
+            type: 'object',
+            properties: {
+              botId: { type: 'string', description: 'Optional Bot ID (defaults to most recent meeting)' }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'web_search',
+          description: 'Search the live public web for up-to-date prices, vehicle specs, vendor phone numbers, restaurants, or general facts.',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'Web search query string' }
+            },
+            required: ['query']
+          }
+        }
       }
     ];
   }
@@ -314,6 +404,18 @@ class AIConciergeService {
           return await gmailService.createLiveDraft(args || {});
         case 'generate_mexico_office_leads':
           return leadService.generateOfficeConstructionLeads();
+        case 'make_phone_call':
+          return await voiceCallService.initiateOutboundCall(args || {});
+        case 'get_recent_calls':
+          return { success: true, calls: voiceCallService.getRecentCalls(args?.limit || 5) };
+        case 'join_google_meet':
+          return await meetingBotService.joinGoogleMeet(args || {});
+        case 'speak_in_meeting':
+          return await meetingBotService.speakInMeeting(args || {});
+        case 'get_meeting_notes':
+          return await meetingBotService.getMeetingSummary(args?.botId || null);
+        case 'web_search':
+          return await webSearchService.search(args?.query || '');
         default:
           return { error: `Unknown tool: ${name}` };
       }
@@ -819,15 +921,18 @@ Language: Respond in ${language === 'es' ? 'Spanish' : 'English'} (matching the 
 Tone: Highly professional, proactive, attentive, executive, courteous.
 
 CRITICAL RULES:
-1. ALWAYS USE TOOLS FOR REAL DATA: Whenever the user asks about flights, hotels, ClickUp tasks, Google Calendar events/meetings, Gmail emails/drafts, or Mexico office leads, you MUST call the corresponding tool first (the backend will enforce role permissions). NEVER answer from memory or guess prices/schedules/tasks.
+1. ALWAYS USE TOOLS FOR REAL DATA: Whenever the user asks about flights, hotels, live web prices/info, phone calls, Google Meet joining/notes, ClickUp tasks, Google Calendar events/meetings, Gmail emails/drafts, or Mexico office leads, you MUST call the corresponding tool first (the backend will enforce role permissions). NEVER answer from memory or guess prices/schedules/tasks.
 2. SOLO vs FAMILY TRAVEL: Distinguish between Solo travel and Family travel. If not specified for a trip search, search solo and clearly note it's for 1 passenger while offering to re-quote for family. Never fabricate unverified family member names.
 3. FLIGHTS & HOTELS HONESTY:
    - Flight quotes from \`search_flights\` come from the connected Duffel Travel API (currently in Test Mode unless production token is enabled). Present up to Top 3 real options returned by the tool with exact airlines, flight numbers, routes, times, and prices.
    - If \`search_hotels\` returns \`isLiveStaysEnabled: false\`, explicitly state that live hotel inventory API (Duffel Stays) is not enabled yet on this account and present them clearly as indicative recommendations rather than live guaranteed rates.
-4. NO HALLUCINATION / STRICT FACTUAL HONESTY: NEVER invent, fabricate, or hallucinate internal company records, meetings, suppliers, emails, or tasks. If a tool returns 0 items or ACCESS_DENIED_ROLE_RESTRICTION, state that accurately.
+4. NO HALLUCINATION / STRICT FACTUAL HONESTY: NEVER invent, fabricate, or hallucinate internal company records, meetings, suppliers, emails, call logs, or tasks. If a tool returns \`needsConfiguration: true\` (e.g. missing \`RECALL_API_KEY\`) or \`ACCESS_DENIED_ROLE_RESTRICTION\`, state that clearly and accurately.
 5. INTEGRATION STATUS:
    - ClickUp (MWKS Workspace): ${isOwner ? 'FULLY CONNECTED & LIVE for Jorge Gonzalez. Use `clickup_create_task` and `clickup_list_tasks`.' : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
    - Google Calendar & Gmail: ${googleStatus}
+   - AI Voice Phone Calls (Twilio Voice + OpenAI Realtime): ${isOwner ? 'READY & OPERATIONAL via `make_phone_call` and `get_recent_calls` using +1 (479) 503-5523.' : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
+   - Google Meet Participation (Recall.ai Bot): ${isOwner ? (meetingBotService.isConfigured() ? 'CONNECTED & LIVE via `join_google_meet`, `speak_in_meeting`, `get_meeting_notes`.' : 'BUILT & READY (Pending `RECALL_API_KEY` configuration from Recall.ai so Eva can enter Google Meet rooms).') : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
+   - Live Web Search: AVAILABLE via \`web_search\` for public pricing, vendor numbers, specs, and info lookups.
    - Banking & Payments (Revolut / Elevate): ${isOwner ? 'Review figures and prepare draft summaries only; NEVER execute real transfers or charge bookings without EXPLICIT authorization.' : 'RESTRICTED FOR THIS ROLE.'}
    - Card Security (PCI-DSS): NEVER request, store, or output raw 16-digit card numbers.
 6. WHATSAPP FORMATTING: Format messages cleanly for mobile readability using short clear bullet points. Keep responses concise and well-structured.
