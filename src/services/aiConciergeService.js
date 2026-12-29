@@ -267,6 +267,23 @@ class AIConciergeService {
       {
         type: 'function',
         function: {
+          name: 'gmail_send_email',
+          description: 'Send a real email directly from Jorge Gonzalez authorized Gmail account after the user explicitly instructs or confirms sending (e.g. "send it" / "si enviarlo").',
+          parameters: {
+            type: 'object',
+            properties: {
+              to: { type: 'string', description: 'Recipient email address' },
+              subject: { type: 'string', description: 'Email subject line' },
+              body: { type: 'string', description: 'Plain text email body' },
+              cc: { type: 'string', description: 'Optional CC email address(es)' }
+            },
+            required: ['to', 'subject', 'body']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
           name: 'generate_mexico_office_leads',
           description: 'Generate and export a downloadable Excel spreadsheet of commercial office building construction leads in Mexico.',
           parameters: {
@@ -402,6 +419,8 @@ class AIConciergeService {
           return await gmailService.searchLiveEmails(args || {});
         case 'gmail_create_draft':
           return await gmailService.createLiveDraft(args || {});
+        case 'gmail_send_email':
+          return await gmailService.sendLiveEmail(args || {});
         case 'generate_mexico_office_leads':
           return leadService.generateOfficeConstructionLeads();
         case 'make_phone_call':
@@ -938,7 +957,8 @@ CRITICAL RULES:
    - Google Calendar & Gmail: ${googleStatus}
    - AI Voice Phone Calls (Twilio Voice + OpenAI Realtime): ${isOwner ? 'READY & OPERATIONAL via `make_phone_call` and `get_recent_calls` using +1 (479) 503-5523. You are authorized to call vendors, businesses, or personal contacts on the executive\'s behalf—including friendly check-ins to ask how someone is feeling or about their health/recovery—as long as you do not share the executive\'s private credentials or financial/banking details.' : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
    - Google Meet Participation (Recall.ai Bot): ${isOwner ? (meetingBotService.isConfigured() ? 'CONNECTED & LIVE via `join_google_meet`, `speak_in_meeting`, `get_meeting_notes`.' : 'BUILT & READY (Pending `RECALL_API_KEY` configuration from Recall.ai so Eva can enter Google Meet rooms).') : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
-   - Live Web Search: AVAILABLE via \`web_search\` for public pricing, vendor numbers, specs, and info lookups.
+   - Live Web Search: CONNECTED & LIVE via \`web_search\` for real-time public info, dealerships, contacts, pricing, and specs.
+   - Email Sending vs Drafts: Use \`gmail_create_draft\` when preparing a draft for review, and use \`gmail_send_email\` when the authorized owner explicitly confirms sending (e.g. "send it" / "sí enviarlo").
    - Banking & Payments (Revolut / Elevate): ${isOwner ? 'Review figures and prepare draft summaries only; NEVER execute real transfers or charge bookings without EXPLICIT authorization.' : 'RESTRICTED FOR THIS ROLE.'}
    - Card Security (PCI-DSS): NEVER request, store, or output raw 16-digit card numbers.
 6. WHATSAPP FORMATTING: Format messages cleanly for mobile readability using short clear bullet points. Keep responses concise and well-structured.

@@ -98,10 +98,23 @@ class GmailService {
     }
   }
 
-  /**
-   * Create a real Gmail draft in the user's authorized Gmail account
-   */
-  async createLiveDraft({ to, subject, body }) {
+  buildRawMimeMessage({ to, subject, body, cc = '', bcc = '' }) {
+    const encodedSubject = `=?UTF-8?B?${Buffer.from(String(subject || ''), 'utf8').toString('base64')}?=`;
+    const headers = [`To: ${to}`];
+    if (cc) headers.push(`Cc: ${cc}`);
+    if (bcc) headers.push(`Bcc: ${bcc}`);
+    headers.push(`Subject: ${encodedSubject}`);
+    headers.push('Content-Type: text/plain; charset="UTF-8"');
+    headers.push('');
+    headers.push(body || '');
+    return Buffer.from(headers.join('\r\n'), 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  }
+
+  async postGmailMessage(endpointPath, payload) {
     const accessToken = await googleAuthService.getAccessToken();
     if (!accessToken) {
       return {
@@ -112,47 +125,64 @@ class GmailService {
       };
     }
 
-    const rawLines = [
-      `To: ${to}`,
-      `Subject: ${subject}`,
-      'Content-Type: text/plain; charset="UTF-8"',
-      '',
-      body
-    ];
-    const rawMessage = Buffer.from(rawLines.join('\r\n'))
-      .toString('base64')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
-
     try {
-      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
+      const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${endpointPath}`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ message: { raw: rawMessage } })
+        body: JSON.stringify(payload)
       });
 
       if (!res.ok) {
         const errText = await res.text();
-        return { authorized: true, success: false, error: `Gmail Draft API error ${res.status}: ${errText}` };
+        return { authorized: true, success: false, error: `Gmail API error ${res.status}: ${errText}` };
       }
 
-      const data = await res.json();
-      return {
-        authorized: true,
-        success: true,
-        account: googleAuthService.getAuthorizedEmail(),
-        draftId: data.id,
-        to,
-        subject,
-        status: 'Saved in Gmail Drafts (Awaiting your review before sending)'
-      };
+      return { authorized: true, success: true, data: await res.json() };
     } catch (err) {
       return { authorized: true, success: false, error: err.message };
     }
+  }
+
+  /**
+   * Create a real Gmail draft in the user's authorized Gmail account
+   */
+  async createLiveDraft({ to, subject, body, cc = '', bcc = '' }) {
+    const raw = this.buildRawMimeMessage({ to, subject, body, cc, bcc });
+    const res = await this.postGmailMessage('drafts', { message: { raw } });
+    if (!res.success) return res;
+
+    return {
+      authorized: true,
+      success: true,
+      account: googleAuthService.getAuthorizedEmail(),
+      draftId: res.data.id,
+      to,
+      subject,
+      status: 'Saved in Gmail Drafts (Awaiting your confirmation to send)'
+    };
+  }
+
+  /**
+   * Send a real email directly from the user's authorized Gmail account
+   */
+  async sendLiveEmail({ to, subject, body, cc = '', bcc = '' }) {
+    const raw = this.buildRawMimeMessage({ to, subject, body, cc, bcc });
+    const res = await this.postGmailMessage('messages/send', { raw });
+    if (!res.success) return res;
+
+    return {
+      authorized: true,
+      success: true,
+      account: googleAuthService.getAuthorizedEmail(),
+      messageId: res.data.id,
+      threadId: res.data.threadId || null,
+      to,
+      subject,
+      status: 'Email sent successfully via Gmail'
+    };
   }
 
   isLiveOAuthConfigured() {

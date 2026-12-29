@@ -1,6 +1,6 @@
 /**
  * Live Web Search Service
- * Uses Tavily / Serper when configured, with Wikipedia REST fallback for entity & spec lookups.
+ * Uses Tavily / Serper when configured, OpenAI Responses live web_search, and Wikipedia fallback.
  */
 class WebSearchService {
   async search(query, maxResults = 5) {
@@ -59,7 +59,55 @@ class WebSearchService {
       }
     }
 
-    // 3. Wikipedia API fallback for public entities & specifications
+    // 3. Live OpenAI Responses API Web Search (uses active OPENAI_API_KEY)
+    if (process.env.OPENAI_API_KEY) {
+      try {
+        const res = await fetch('https://api.openai.com/v1/responses', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
+          },
+          body: JSON.stringify({
+            model: process.env.OPENAI_WEB_SEARCH_MODEL || 'gpt-4o-mini',
+            tools: [{ type: 'web_search' }],
+            input: query
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const msgItem = (data.output || []).find(o => o.type === 'message');
+          const contentPart = msgItem?.content?.[0];
+          const answerText = contentPart?.text || data.output_text || '';
+          const seenUrls = new Set();
+          const citations = [];
+          for (const ann of (contentPart?.annotations || [])) {
+            if (ann.type === 'url_citation' && ann.url && !seenUrls.has(ann.url)) {
+              seenUrls.add(ann.url);
+              citations.push({
+                title: ann.title || ann.url,
+                url: ann.url,
+                snippet: answerText.slice(Math.max(0, (ann.start_index || 0) - 80), (ann.end_index || 0) + 160).trim()
+              });
+            }
+          }
+          if (answerText) {
+            return {
+              success: true,
+              provider: 'OpenAI Live Web Search',
+              query,
+              summary: answerText,
+              count: citations.length,
+              results: citations.slice(0, maxResults)
+            };
+          }
+        }
+      } catch (err) {
+        console.warn('[WebSearch] OpenAI live web_search error:', err.message);
+      }
+    }
+
+    // 4. Wikipedia API fallback for public entities & specifications
     const results = [];
     for (const lang of ['es', 'en']) {
       try {

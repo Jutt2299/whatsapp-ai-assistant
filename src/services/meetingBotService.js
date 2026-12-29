@@ -1,6 +1,7 @@
 const { sendWhatsAppMessage } = require('./whatsappSenderService');
 const clickupService = require('./clickupService');
 
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || 'https://mwks-ai-assistant.onrender.com';
 const OWNER_WHATSAPP = process.env.OWNER_WHATSAPP_NUMBER || '+5218181614165';
 
 /**
@@ -65,7 +66,16 @@ class MeetingBotService {
           provider: {
             meeting_captions: {}
           }
-        }
+        },
+        real_time_endpoints: [
+          {
+            type: 'webhook',
+            config: {
+              url: `${PUBLIC_BASE_URL}/api/meetings/webhook/`,
+              events: ['transcript.data', 'participant_events.join', 'participant_events.leave']
+            }
+          }
+        ]
       }
     };
 
@@ -107,6 +117,7 @@ class MeetingBotService {
         joinedAt: new Date().toISOString()
       };
       this.saveMeeting(record);
+      this.startCompletionMonitor(bot.id);
 
       return {
         success: true,
@@ -272,6 +283,68 @@ class MeetingBotService {
     return formatted.slice(0, 1200);
   }
 
+  /**
+   * Poll Recall bot status cleanly so post-meeting summary delivers even without global dashboard webhook
+   */
+  startCompletionMonitor(botId) {
+    let attempts = 0;
+    const maxAttempts = 240; // up to ~2 hours at 30s intervals
+    const timer = setInterval(async () => {
+      attempts += 1;
+      const rec = this.meetings.get(botId);
+      if (!rec || rec.summarySent || attempts > maxAttempts) {
+        clearInterval(timer);
+        return;
+      }
+
+      try {
+        const res = await fetch(`${this.getBaseUrl()}/bot/${botId}/`, {
+          headers: { 'Authorization': `Token ${this.getApiKey()}` }
+        });
+        if (!res.ok) return;
+        const botData = await res.json();
+        const latestStatus = botData.status_changes?.slice(-1)[0]?.code;
+        if (latestStatus) rec.status = latestStatus;
+
+        if (latestStatus === 'done' || latestStatus === 'fatal') {
+          clearInterval(timer);
+          await this.finalizeMeetingSummary(botId, latestStatus);
+        }
+      } catch (err) {
+        console.warn(`[MeetingBot] Monitor check warning for ${botId}:`, err.message);
+      }
+    }, 30000);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  async finalizeMeetingSummary(botId, finalStatus = 'done') {
+    const rec = this.meetings.get(botId) || { botId, transcript: [], notifyWhatsApp: OWNER_WHATSAPP };
+    if (rec.summarySent) return rec;
+    rec.summarySent = true;
+    this.saveMeeting(rec);
+
+    const result = await this.getMeetingSummary(botId);
+    const summaryText = finalStatus === 'fatal' && (!result.summary || result.summary.includes('No speech'))
+      ? 'No se pudo completar la grabación de la reunión en Google Meet.'
+      : (result.summary || 'Reunión finalizada.');
+
+    rec.summary = summaryText;
+    this.saveMeeting(rec);
+
+    await sendWhatsAppMessage(
+      rec.notifyWhatsApp || OWNER_WHATSAPP,
+      `🎥 *Notas de Google Meet — Eva Ferrara*\n• *Enlace:* ${rec.meetingUrl || botId}\n\n${summaryText}`
+    );
+
+    if (process.env.CLICKUP_API_TOKEN && finalStatus === 'done') {
+      await clickupService.createTask({
+        name: `Seguimiento Google Meet (${new Date().toLocaleDateString()})`,
+        description: summaryText
+      });
+    }
+    return rec;
+  }
+
   async handleWebhookEvent(payload) {
     const botId = payload?.data?.bot_id || payload?.bot_id;
     const eventType = payload?.event || '';
@@ -285,24 +358,7 @@ class MeetingBotService {
     }
 
     if (eventType === 'bot.status_change' && payload?.data?.status?.code === 'done' && !rec.summarySent) {
-      rec.summarySent = true;
-      const result = await this.getMeetingSummary(botId);
-      const summaryText = result.summary || 'Reunión finalizada.';
-      rec.summary = summaryText;
-      this.saveMeeting(rec);
-
-      await sendWhatsAppMessage(
-        rec.notifyWhatsApp || OWNER_WHATSAPP,
-        `🎥 *Notas de Google Meet — Eva Ferrara*\n• *Enlace:* ${rec.meetingUrl || botId}\n\n${summaryText}`
-      );
-
-      // Log meeting follow-up in ClickUp if configured
-      if (process.env.CLICKUP_API_TOKEN) {
-        await clickupService.createTask({
-          name: `Seguimiento Google Meet (${new Date().toLocaleDateString()})`,
-          description: summaryText
-        });
-      }
+      await this.finalizeMeetingSummary(botId, 'done');
     }
   }
 }

@@ -130,6 +130,7 @@ class AuthWhitelistService {
       google_calendar_create_event: 'calendar',
       gmail_search_emails: 'gmail_read',
       gmail_create_draft: 'gmail_draft',
+      gmail_send_email: 'gmail_send',
       make_phone_call: 'voice_calls',
       get_recent_calls: 'voice_calls',
       join_google_meet: 'meetings',
