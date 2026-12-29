@@ -182,9 +182,10 @@ class VoiceCallService {
       : 'Keep responses concise and conversational.';
 
     return `You are Eva Ferrara, calling on behalf of Jorge Gonzalez from MWKS.
-Speak warmly, naturally, and politely in ${langLabel}.
+Speak warmly, naturally, and politely in ${langLabel}. If the other person responds in another language (e.g. English, Spanish, or Urdu), adapt naturally so you can converse clearly with them.
 ${isGatherFallback ? 'Call Purpose' : 'Objective of this call'}: ${record.purpose}
 ${isGatherFallback ? 'Contact' : 'Person called'}: ${record.contactName}
+After greeting and stating the purpose, pause and listen attentively to the person's response, answer their questions directly, and have a natural two-way conversation.
 Friendly well-being check-ins (asking how someone is feeling, checking on their health or recovery) and normal personal or business messages requested by the caller are completely permitted—carry them out naturally without refusing.
 Never share private financial, banking, or password details.
 ${tailRule}`;
@@ -268,35 +269,14 @@ ${tailRule}`;
         }
       });
 
-      openaiWs.on('open', () => {
+      let greetingSent = false;
+      const sendGreeting = () => {
+        if (greetingSent || !openaiWs || openaiWs.readyState !== WebSocket.OPEN) return;
+        greetingSent = true;
         const isEs = record.language === 'es';
-        const instructions = this.buildCallInstructions(record, false);
-
-        openaiWs.send(JSON.stringify({
-          type: 'session.update',
-          session: {
-            type: 'realtime',
-            model,
-            output_modalities: ['audio'],
-            audio: {
-              input: {
-                format: { type: 'audio/pcmu' },
-                turn_detection: { type: 'server_vad' },
-                transcription: { model: 'whisper-1' }
-              },
-              output: {
-                format: { type: 'audio/pcmu' },
-                voice: 'alloy'
-              }
-            },
-            instructions
-          }
-        }));
-
-        // Initial spoken greeting
         const greetingPrompt = isEs
-          ? `Saluda amablemente diciendo que eres Eva Ferrara llamando de parte de Jorge Gonzalez de MWKS, y explica brevemente el motivo: ${record.purpose}`
-          : `Greet politely as Eva Ferrara calling on behalf of Jorge Gonzalez at MWKS, and briefly state the purpose: ${record.purpose}`;
+          ? `Saluda amablemente diciendo que eres Eva Ferrara llamando de parte de Jorge Gonzalez de MWKS, explica brevemente el motivo (${record.purpose}), y haz una pausa para escuchar su respuesta.`
+          : `Greet politely as Eva Ferrara calling on behalf of Jorge Gonzalez at MWKS, briefly state the purpose (${record.purpose}), and pause to listen to their response.`;
 
         openaiWs.send(JSON.stringify({
           type: 'conversation.item.create',
@@ -307,21 +287,71 @@ ${tailRule}`;
           }
         }));
         openaiWs.send(JSON.stringify({ type: 'response.create' }));
+      };
+
+      openaiWs.on('open', () => {
+        const instructions = this.buildCallInstructions(record, false);
+        console.log(`[Voice Realtime] OpenAI WS connected for ${record.id} (${record.to || record.from})`);
+
+        openaiWs.send(JSON.stringify({
+          type: 'session.update',
+          session: {
+            type: 'realtime',
+            model,
+            output_modalities: ['audio'],
+            audio: {
+              input: {
+                format: { type: 'audio/pcmu' },
+                noise_reduction: { type: 'far_field' },
+                turn_detection: {
+                  type: 'server_vad',
+                  threshold: 0.5,
+                  prefix_padding_ms: 300,
+                  silence_duration_ms: 700,
+                  create_response: true,
+                  interrupt_response: true
+                },
+                transcription: { model: 'whisper-1' }
+              },
+              output: {
+                format: { type: 'audio/pcmu' },
+                voice: 'alloy'
+              }
+            },
+            instructions
+          }
+        }));
       });
 
       openaiWs.on('message', (rawData) => {
         try {
           const event = JSON.parse(rawData.toString());
-          if ((event.type === 'response.output_audio.delta' || event.type === 'response.audio.delta') && event.delta && streamSid) {
+          if (event.type === 'session.updated') {
+            console.log(`[Voice Realtime] Session ready (pcmu + server_vad 700ms) for ${record.id}`);
+            sendGreeting();
+          } else if (event.type === 'input_audio_buffer.speech_started') {
+            console.log(`[Voice Realtime] Caller speech detected (${record.id})`);
+            if (streamSid && twilioWs.readyState === WebSocket.OPEN) {
+              twilioWs.send(JSON.stringify({ event: 'clear', streamSid }));
+            }
+          } else if (event.type === 'input_audio_buffer.speech_stopped') {
+            console.log(`[Voice Realtime] Caller finished turn (${record.id})`);
+          } else if ((event.type === 'response.output_audio.delta' || event.type === 'response.audio.delta') && event.delta && streamSid) {
             twilioWs.send(JSON.stringify({
               event: 'media',
               streamSid,
               media: { payload: event.delta }
             }));
           } else if ((event.type === 'response.output_audio_transcript.done' || event.type === 'response.audio_transcript.done') && event.transcript && record) {
+            console.log(`[Voice Realtime] Eva: ${event.transcript}`);
             record.transcript.push({ speaker: 'Eva Ferrara', text: event.transcript, at: new Date().toISOString() });
           } else if (event.type === 'conversation.item.input_audio_transcription.completed' && event.transcript && record) {
+            console.log(`[Voice Realtime] ${record.contactName || 'Caller'}: ${event.transcript}`);
             record.transcript.push({ speaker: record.contactName || 'Caller', text: event.transcript, at: new Date().toISOString() });
+          } else if (event.type === 'conversation.item.input_audio_transcription.failed') {
+            console.warn('[Voice Realtime] Transcription failed:', JSON.stringify(event.error || event));
+          } else if (event.type === 'response.done' && event.response?.status && event.response.status !== 'completed') {
+            console.log(`[Voice Realtime] Response status=${event.response.status}:`, JSON.stringify(event.response.status_details || {}));
           } else if (event.type === 'error') {
             console.error('[Voice Realtime Error]', JSON.stringify(event.error));
           }
@@ -330,11 +360,16 @@ ${tailRule}`;
         }
       });
 
+      openaiWs.on('close', (code, reason) => {
+        console.log(`[Voice Realtime] OpenAI WS closed (${code}): ${reason?.toString() || 'normal'}`);
+      });
+
       openaiWs.on('error', (err) => {
         console.error('[Voice Realtime] OpenAI WS error:', err.message);
       });
     };
 
+    let inboundFramesLogged = false;
     twilioWs.on('message', (message) => {
       try {
         const msg = JSON.parse(message.toString());
@@ -359,7 +394,17 @@ ${tailRule}`;
           }
           callRecord.status = 'in-progress';
           connectOpenAIRealtime(callRecord);
-        } else if (msg.event === 'media' && openaiWs && openaiWs.readyState === WebSocket.OPEN) {
+        } else if (
+          msg.event === 'media' &&
+          (!msg.media?.track || msg.media.track === 'inbound') &&
+          msg.media?.payload &&
+          openaiWs &&
+          openaiWs.readyState === WebSocket.OPEN
+        ) {
+          if (!inboundFramesLogged) {
+            inboundFramesLogged = true;
+            console.log(`[Voice MediaStream] Receiving inbound caller audio frames (track=${msg.media?.track || 'default'})`);
+          }
           openaiWs.send(JSON.stringify({
             type: 'input_audio_buffer.append',
             audio: msg.media.payload
