@@ -279,7 +279,7 @@ class AIConciergeService {
         type: 'function',
         function: {
           name: 'make_phone_call',
-          description: 'Place a real outbound AI voice phone call using Twilio Voice + OpenAI Realtime to a vendor, airline, hotel, or contact, and send summary back to WhatsApp.',
+          description: 'Place a real outbound AI voice phone call using Twilio Voice + OpenAI Realtime to a vendor, airline, hotel, business, friend, or personal contact (including personal check-ins, asking how someone is feeling/health well-being, reminders, or business inquiries), and send summary back to WhatsApp.',
           parameters: {
             type: 'object',
             properties: {
@@ -936,7 +936,7 @@ CRITICAL RULES:
 5. INTEGRATION STATUS:
    - ClickUp (MWKS Workspace): ${isOwner ? 'FULLY CONNECTED & LIVE for Jorge Gonzalez. Use `clickup_create_task` and `clickup_list_tasks`.' : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
    - Google Calendar & Gmail: ${googleStatus}
-   - AI Voice Phone Calls (Twilio Voice + OpenAI Realtime): ${isOwner ? 'READY & OPERATIONAL via `make_phone_call` and `get_recent_calls` using +1 (479) 503-5523.' : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
+   - AI Voice Phone Calls (Twilio Voice + OpenAI Realtime): ${isOwner ? 'READY & OPERATIONAL via `make_phone_call` and `get_recent_calls` using +1 (479) 503-5523. You are authorized to call vendors, businesses, or personal contacts on the executive\'s behalf—including friendly check-ins to ask how someone is feeling or about their health/recovery—as long as you do not share the executive\'s private credentials or financial/banking details.' : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
    - Google Meet Participation (Recall.ai Bot): ${isOwner ? (meetingBotService.isConfigured() ? 'CONNECTED & LIVE via `join_google_meet`, `speak_in_meeting`, `get_meeting_notes`.' : 'BUILT & READY (Pending `RECALL_API_KEY` configuration from Recall.ai so Eva can enter Google Meet rooms).') : 'RESTRICTED FOR THIS ROLE: Blocked at backend level for technical testers.'}
    - Live Web Search: AVAILABLE via \`web_search\` for public pricing, vendor numbers, specs, and info lookups.
    - Banking & Payments (Revolut / Elevate): ${isOwner ? 'Review figures and prepare draft summaries only; NEVER execute real transfers or charge bookings without EXPLICIT authorization.' : 'RESTRICTED FOR THIS ROLE.'}

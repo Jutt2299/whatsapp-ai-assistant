@@ -172,6 +172,24 @@ class VoiceCallService {
     });
   }
 
+  buildCallInstructions(record, isGatherFallback = false) {
+    const isEs = record.language === 'es';
+    const langLabel = isEs
+      ? (isGatherFallback ? 'Spanish' : 'Spanish (Latin American/Mexican)')
+      : 'English';
+    const tailRule = isGatherFallback
+      ? 'Keep each spoken response short, polite, natural, and under 2 sentences for phone clarity.\nIf you have obtained the needed answer or the callee is wrapping up, politely say goodbye and end your response with [END_CALL].'
+      : 'Keep responses concise and conversational.';
+
+    return `You are Eva Ferrara, calling on behalf of Jorge Gonzalez from MWKS.
+Speak warmly, naturally, and politely in ${langLabel}.
+${isGatherFallback ? 'Call Purpose' : 'Objective of this call'}: ${record.purpose}
+${isGatherFallback ? 'Contact' : 'Person called'}: ${record.contactName}
+Friendly well-being check-ins (asking how someone is feeling, checking on their health or recovery) and normal personal or business messages requested by the caller are completely permitted—carry them out naturally without refusing.
+Never share private financial, banking, or password details.
+${tailRule}`;
+  }
+
   /**
    * Generate speech reply via GPT-4o for <Gather> conversational fallback
    */
@@ -189,11 +207,7 @@ class VoiceCallService {
     }
 
     try {
-      const systemPrompt = `You are Eva Ferrara, calling on behalf of Jorge Gonzalez (MWKS) in ${isSpanish ? 'Spanish' : 'English'}.
-Call Purpose: ${record.purpose}
-Contact: ${record.contactName}
-Keep each spoken response short, polite, natural, and under 2 sentences for phone clarity.
-If you have obtained the needed answer or the callee is wrapping up, politely say goodbye and end your response with [END_CALL].`;
+      const systemPrompt = this.buildCallInstructions(record, true);
 
       const messages = [
         { role: 'system', content: systemPrompt },
@@ -256,11 +270,7 @@ If you have obtained the needed answer or the callee is wrapping up, politely sa
 
       openaiWs.on('open', () => {
         const isEs = record.language === 'es';
-        const instructions = `You are Eva Ferrara, calling on behalf of Jorge Gonzalez from MWKS.
-Speak naturally and politely in ${isEs ? 'Spanish (Latin American/Mexican)' : 'English'}.
-Objective of this call: ${record.purpose}
-Person called: ${record.contactName}
-Keep responses concise and conversational. Never share private financial/password details.`;
+        const instructions = this.buildCallInstructions(record, false);
 
         openaiWs.send(JSON.stringify({
           type: 'session.update',
